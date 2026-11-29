@@ -153,6 +153,13 @@
   }
 }
 
+/* A page with a fixed bottom bar (mobile only) reserves room for it; toasts sit above it. */
+@media (width < 40rem) {
+  body:has([data-bottom-bar]) {
+    --bottom-bar: calc(5rem + env(safe-area-inset-bottom, 0px));
+  }
+}
+
 /* Sticker shape: ink outline plus hard offset shadow. */
 @utility sticker {
   border: 2.5px solid var(--ink);

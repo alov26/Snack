@@ -11,7 +11,7 @@ const buttonVariants = cva(
       variant: {
         default: "sticker press bg-yellow text-ink",
         destructive: "sticker press bg-pink text-ink",
-        outline: "sticker press bg-card text-ink",
+        outline: "sticker press bg-card text-ink aria-pressed:bg-ink aria-pressed:text-paper",
         secondary: "sticker press bg-sky text-ink",
         pink: "sticker press bg-pink text-ink",
         mint: "sticker press bg-mint text-ink",

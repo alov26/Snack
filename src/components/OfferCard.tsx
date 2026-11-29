@@ -20,16 +20,17 @@ interface OfferCardProps {
   from: OfferSource;
   /** Бюджет и сортировка, с которыми вернуться в каталог. */
   back?: { budget: number; sort: SortOrder } | undefined;
+  hideDemoBadge?: boolean;
 }
 
-export function OfferCard({ offer, index, from, back }: OfferCardProps) {
+export function OfferCard({ offer, index, from, back, hideDemoBadge = false }: OfferCardProps) {
   const { simulate } = useSearch({ strict: false });
   const expired = isExpired(offer.valid_to);
 
   return (
     <article
       className={cn(
-        "sticker flex h-full flex-col gap-3 rounded-[20px] bg-card p-4",
+        "sticker relative flex h-full flex-col gap-3 rounded-[20px] bg-card p-4",
         expired && "bg-paper grayscale",
       )}
     >
@@ -40,9 +41,19 @@ export function OfferCard({ offer, index, from, back }: OfferCardProps) {
         </p>
       </div>
 
-      <OfferBadges offer={offer} />
+      <OfferBadges offer={offer} hideDemo={hideDemoBadge} />
 
-      <h2 className="font-display text-lg leading-snug font-bold break-words">{offer.title}</h2>
+      <h2 className="font-display text-lg leading-snug font-bold break-words">
+        {/* Ссылка растянута на всю карточку; кнопки ниже лежат поверх неё. */}
+        <Link
+          to="/offer/$id"
+          params={{ id: offer.id }}
+          search={{ from, budget: back?.budget, sort: back?.sort, simulate }}
+          className="underline-offset-4 after:absolute after:inset-0 after:z-[1] after:rounded-[18px] after:content-[''] hover:underline"
+        >
+          {offer.title}
+        </Link>
+      </h2>
       <p className="line-clamp-2 text-muted-foreground">{offer.composition.join(", ")}</p>
 
       <div className="mt-auto flex flex-wrap items-end justify-between gap-x-3 gap-y-3 pt-2">
@@ -53,7 +64,7 @@ export function OfferCard({ offer, index, from, back }: OfferCardProps) {
         </p>
       </div>
 
-      <div className="flex flex-wrap gap-2 pt-1">
+      <div className="relative z-10 flex flex-wrap gap-2 pt-1">
         <FavoriteButton
           offer={offer}
           mode={from === "favorites" ? "remove" : "toggle"}

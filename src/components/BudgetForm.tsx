@@ -28,8 +28,8 @@ export function BudgetForm({ value, invalid, onChange, onSubmit, onPick }: Budge
       <label htmlFor={INPUT_ID} className="font-semibold">
         {copy.catalog.budgetLabel}
       </label>
-      <div className="flex flex-wrap gap-3">
-        <div className="relative min-w-0 flex-1 basis-40">
+      <div className="flex flex-col gap-3 sm:flex-row">
+        <div className="relative min-w-0 sm:flex-1">
           <input
             id={INPUT_ID}
             type="text"
@@ -48,7 +48,7 @@ export function BudgetForm({ value, invalid, onChange, onSubmit, onPick }: Budge
             {copy.catalog.budgetSuffix}
           </span>
         </div>
-        <Button type="submit" variant="pink" size="lg" className="h-14">
+        <Button type="submit" variant="pink" size="lg" className="h-14 w-full sm:w-auto">
           <Search {...iconProps} />
           {copy.catalog.submit}
         </Button>
@@ -72,7 +72,7 @@ export function BudgetForm({ value, invalid, onChange, onSubmit, onPick }: Budge
             aria-pressed={value.trim() === String(amount)}
             onClick={() => onPick(amount)}
           >
-            {amount}
+            {copy.catalog.chip(amount)}
           </Button>
         ))}
       </div>

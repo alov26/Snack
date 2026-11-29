@@ -1,5 +1,11 @@
 /** Город, для которого собраны акции. Меняется только здесь. */
-export const CITY_LABEL = "[ГОРОД]";
+export const CITY_LABEL: string = "[ГОРОД]";
+/** Заглушка: пока город не выбран, строка с городом в подвале не показывается. */
+export const CITY_PLACEHOLDER = "[ГОРОД]";
+
+export function isCityKnown(label: string): boolean {
+  return label.trim() !== "" && label.trim() !== CITY_PLACEHOLDER;
+}
 
 export const DEFAULT_BUDGET = 300;
 export const MIN_BUDGET = 1;

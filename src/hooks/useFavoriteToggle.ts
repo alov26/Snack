@@ -43,7 +43,12 @@ export function useFavoriteToggle(offer: Offer) {
 
   const remove = useRemoveFavorite({
     onSuccess: (removed) => {
-      toast.show({ kind: "success", message: copy.toast.removed });
+      toast.show({
+        kind: "success",
+        message: copy.toast.removed,
+        // Отмена — обычное сохранение: успех только после ответа API.
+        action: { label: copy.toast.undo, onClick: () => retryAdd.current(removed) },
+      });
       void api.trackEvent("favorite_removed", { offer_id: removed.id });
     },
     onError: (_error, failed) => {

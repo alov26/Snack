@@ -1,5 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { ArrowUpDown, FileText, Wallet } from "lucide-react";
+import { GraduationCap } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { BudgetForm } from "@/components/BudgetForm";
@@ -11,10 +11,12 @@ import { Button } from "@/components/ui/button";
 import { useOffers } from "@/hooks/useOffers";
 import { api, type SortOrder } from "@/lib/api";
 import { validateBudget } from "@/lib/budget";
-import { DEBOUNCE_MS, DEFAULT_BUDGET } from "@/lib/config";
+import { DEBOUNCE_MS, DEFAULT_BUDGET, MAX_BUDGET } from "@/lib/config";
 import { copy } from "@/lib/copy";
 import { iconProps } from "@/lib/icons";
+import { allDemo } from "@/lib/catalog";
 import { DEFAULT_SORT, parseCatalogSearch } from "@/lib/search";
+import { cn } from "@/lib/utils";
 
 // The home route ships no og:image, so serve-time hosting can inject the
 // project's social preview (explicit og:image or latest screenshot).
@@ -33,8 +35,6 @@ export const Route = createFileRoute("/")({
   component: CatalogPage,
 });
 
-const STEP_ICONS = [Wallet, ArrowUpDown, FileText] as const;
-
 function CatalogPage() {
   const search = Route.useSearch();
   const navigate = Route.useNavigate();
@@ -52,6 +52,7 @@ function CatalogPage() {
         to: ".",
         search: (prev) => ({ ...prev, budget: nextBudget, sort: nextSort }),
         replace: true,
+        resetScroll: false,
       });
     },
     [navigate],
@@ -70,6 +71,12 @@ function CatalogPage() {
   }, [budget]);
 
   const offers = useOffers({ maxPrice: budget, sort }, isValid && isSettled);
+  // Пользователь правит сумму или грузится новая подборка: на экране прежний список.
+  const isStale = isValid && (!isSettled || offers.isPlaceholderData);
+  const isEmpty = !isStale && offers.isSuccess && offers.data.length === 0;
+  // Самая дешёвая действующая акция — подсказка для пустой подборки.
+  const cheapest = useOffers({ maxPrice: MAX_BUDGET, sort: "price_asc" }, isEmpty);
+  const cheapestPrice = cheapest.data?.[0]?.price ?? null;
 
   const opened = useRef(false);
   useEffect(() => {
@@ -79,7 +86,7 @@ function CatalogPage() {
   }, []);
 
   const lastSearch = useRef<string | null>(null);
-  const resultsCount = offers.isSuccess ? offers.data.length : null;
+  const resultsCount = offers.isSuccess && !offers.isPlaceholderData ? offers.data.length : null;
   useEffect(() => {
     if (resultsCount === null || !isValid || !isSettled) return;
     const key = `${budget}|${sort}`;
@@ -88,8 +95,15 @@ function CatalogPage() {
     void api.trackEvent("search_completed", { budget, sort, results_count: resultsCount });
   }, [resultsCount, isValid, isSettled, budget, sort]);
 
+  const resultsHeading = useRef<HTMLHeadingElement>(null);
   const submit = () => {
     if (typed === null) return;
+    const heading = resultsHeading.current;
+    if (heading) {
+      const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      heading.focus({ preventScroll: true });
+      heading.scrollIntoView({ behavior: reduced ? "auto" : "smooth", block: "start" });
+    }
     if (typed === budget) void offers.refetch();
     else apply(typed, sort);
   };
@@ -102,12 +116,19 @@ function CatalogPage() {
   const back = { budget, sort };
   const largerChips = copy.catalog.emptyChips.filter((chip) => chip.value > budget);
 
+  const hideDemoBadges = offers.data ? allDemo(offers.data) : false;
+
   return (
-    <div className="mx-auto flex max-w-[1120px] flex-col gap-8 px-4 py-6 sm:py-10">
-      <section className="grid grid-cols-1 gap-5 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
-        <div className="sticker flex flex-col gap-5 rounded-[20px] bg-yellow p-5 sm:p-8">
-          <h1 className="uppercase">{copy.catalog.title}</h1>
-          <p className="max-w-xl text-lg">{copy.catalog.lead}</p>
+    <div className="mx-auto flex max-w-[1120px] flex-col gap-5 px-4 py-4 sm:py-6">
+      <section className="sticker grid grid-cols-1 gap-x-8 gap-y-3 rounded-[20px] bg-yellow p-4 sm:gap-y-4 sm:px-6 sm:py-5 lg:grid-cols-[minmax(0,1fr)_minmax(0,360px)] lg:items-center">
+        <div className="flex min-w-0 flex-col gap-2">
+          <h1 className="text-[clamp(28px,3.5vw,44px)]">
+            {typed !== null ? copy.catalog.title(typed) : copy.catalog.titleFallback}
+          </h1>
+          <p className="max-w-xl sm:text-lg">{copy.catalog.lead}</p>
+        </div>
+
+        <div className="min-w-0">
           <BudgetForm
             value={input}
             invalid={!isValid}
@@ -117,64 +138,107 @@ function CatalogPage() {
           />
         </div>
 
-        <div className="sticker flex flex-col gap-4 rounded-[20px] bg-sky p-5 sm:p-8">
-          <h2 className="font-display text-lg font-bold uppercase">{copy.catalog.stepsTitle}</h2>
-          <ol className="flex flex-col gap-3">
-            {copy.catalog.steps.map((step, index) => {
-              const Icon = STEP_ICONS[index] ?? Wallet;
-              return (
-                <li key={step} className="flex items-center gap-3">
-                  <span className="flex size-11 shrink-0 items-center justify-center rounded-full border-[2.5px] border-ink bg-card font-display font-extrabold">
-                    {index + 1}
-                  </span>
-                  <span className="flex-1 font-semibold">{step}</span>
-                  <Icon {...iconProps} className="size-6 shrink-0" />
-                </li>
-              );
-            })}
-          </ol>
-        </div>
+        <ol
+          aria-label={copy.catalog.stepsTitle}
+          className="hidden flex-nowrap gap-2 sm:flex lg:col-span-2"
+        >
+          {copy.catalog.steps.map((step, index) => (
+            <li
+              key={step}
+              className="inline-flex items-center gap-1.5 rounded-full border-[2.5px] border-ink bg-card py-0.5 pr-3 pl-0.5 text-xs font-semibold whitespace-nowrap"
+            >
+              <span
+                aria-hidden="true"
+                className="flex size-5 shrink-0 items-center justify-center rounded-full bg-ink font-display text-[10px] font-bold text-paper"
+              >
+                {index + 1}
+              </span>
+              {step}
+            </li>
+          ))}
+        </ol>
       </section>
 
-      {isValid ? (
-        <section aria-labelledby="results-title" className="flex flex-col gap-5">
-          <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3">
-            <h2 id="results-title" className="font-display text-xl leading-snug font-bold">
-              {isSettled && offers.isSuccess
-                ? copy.catalog.found(offers.data.length, budget)
-                : copy.catalog.resultsTitle}
-            </h2>
-            <SortToggle value={sort} onChange={(next) => apply(budget, next)} />
-          </div>
+      <section aria-labelledby="results-title" className="flex flex-col gap-4">
+        {hideDemoBadges ? (
+          <p className="inline-flex items-center gap-1.5 self-start rounded-full border-2 border-ink bg-card px-3 py-0.5 text-xs font-semibold">
+            <GraduationCap {...iconProps} className="size-3.5 shrink-0" />
+            {copy.catalog.demoBanner}
+          </p>
+        ) : null}
 
-          {!isSettled || offers.isPending ? (
-            <OfferGridSkeleton label={copy.catalog.loading} />
-          ) : offers.isError ? (
-            <ErrorState title={copy.catalog.errorTitle} onRetry={() => void offers.refetch()} />
-          ) : offers.data.length === 0 ? (
-            <EmptyState title={copy.catalog.emptyTitle} hint={copy.catalog.emptyHint}>
-              {largerChips.map((chip) => (
-                <Button
-                  key={chip.value}
-                  variant="outline"
-                  aria-label={chip.ariaLabel}
-                  onClick={() => pick(chip.value)}
-                >
-                  {chip.label}
+        <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3">
+          <h2
+            id="results-title"
+            ref={resultsHeading}
+            tabIndex={-1}
+            className="scroll-mt-4 font-display text-xl leading-snug font-bold"
+          >
+            {!isStale && offers.isSuccess
+              ? copy.catalog.found(offers.data.length, budget)
+              : copy.catalog.resultsTitle}
+          </h2>
+          <SortToggle value={sort} onChange={(next) => apply(budget, next)} />
+        </div>
+
+        <span role="status" className="sr-only">
+          {isStale ? copy.catalog.loading : ""}
+        </span>
+
+        {offers.isError ? (
+          <ErrorState title={copy.catalog.errorTitle} onRetry={() => void offers.refetch()} />
+        ) : offers.data === undefined ? (
+          <OfferGridSkeleton label={copy.catalog.loading} />
+        ) : offers.data.length === 0 ? (
+          <div className={cn("transition-opacity", isStale && "opacity-50")}>
+            {cheapestPrice !== null ? (
+              <EmptyState
+                title={copy.catalog.emptyTitle}
+                hint={copy.catalog.cheapest(cheapestPrice)}
+              >
+                <Button variant="outline" onClick={() => pick(cheapestPrice)}>
+                  {copy.catalog.showUpTo(cheapestPrice)}
                 </Button>
-              ))}
-            </EmptyState>
-          ) : (
-            <ul className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3">
-              {offers.data.map((offer, index) => (
-                <li key={offer.id}>
-                  <OfferCard offer={offer} index={index} from="catalog" back={back} />
-                </li>
-              ))}
-            </ul>
-          )}
-        </section>
-      ) : null}
+              </EmptyState>
+            ) : (
+              <EmptyState title={copy.catalog.emptyTitle} hint={copy.catalog.emptyHint}>
+                {cheapest.isFetching
+                  ? null
+                  : largerChips.map((chip) => (
+                      <Button
+                        key={chip.value}
+                        variant="outline"
+                        aria-label={chip.ariaLabel}
+                        onClick={() => pick(chip.value)}
+                      >
+                        {chip.label}
+                      </Button>
+                    ))}
+              </EmptyState>
+            )}
+          </div>
+        ) : (
+          <ul
+            aria-busy={isStale}
+            className={cn(
+              "grid grid-cols-1 gap-5 transition-opacity sm:grid-cols-2 lg:grid-cols-3",
+              isStale && "opacity-50",
+            )}
+          >
+            {offers.data.map((offer, index) => (
+              <li key={offer.id}>
+                <OfferCard
+                  offer={offer}
+                  index={index}
+                  from="catalog"
+                  back={back}
+                  hideDemoBadge={hideDemoBadges}
+                />
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
     </div>
   );
 }

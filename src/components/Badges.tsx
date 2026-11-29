@@ -22,11 +22,21 @@ function Badge({ className, children }: { className: string; children: ReactNode
 }
 
 /** Стикер-бейджи: смысл передаётся текстом, а не только цветом. */
-export function OfferBadges({ offer, className }: { offer: Offer; className?: string }) {
+export function OfferBadges({
+  offer,
+  className,
+  hideDemo = false,
+}: {
+  offer: Offer;
+  className?: string;
+  /** Вся выдача учебная — об этом говорит общий баннер, а не каждая карточка. */
+  hideDemo?: boolean;
+}) {
   const left = daysLeft(offer.valid_to);
   const expired = left !== null && left < 0;
   const soon = left !== null && left >= 0 && left <= ENDING_SOON_DAYS;
-  if (!offer.is_demo && !expired && !soon) return null;
+  const demo = offer.is_demo && !hideDemo;
+  if (!demo && !expired && !soon) return null;
 
   return (
     <div className={cn("flex flex-wrap gap-1.5", className)}>
@@ -42,7 +52,7 @@ export function OfferBadges({ offer, className }: { offer: Offer; className?: st
           {copy.badges.soon}
         </Badge>
       ) : null}
-      {offer.is_demo ? (
+      {demo ? (
         <Badge className="bg-card text-ink">
           <GraduationCap {...iconProps} />
           {copy.badges.demo}

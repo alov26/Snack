@@ -1,4 +1,4 @@
-import { createFileRoute, Link } from "@tanstack/react-router";
+import { createFileRoute, Link, useRouter } from "@tanstack/react-router";
 import {
   ArrowLeft,
   CalendarCheck,
@@ -22,7 +22,7 @@ import { useOffer } from "@/hooks/useOffer";
 import { api, type Offer } from "@/lib/api";
 import { CITY_LABEL } from "@/lib/config";
 import { copy } from "@/lib/copy";
-import { daysLeft, formatDate, formatFullDate } from "@/lib/format";
+import { daysLeft, formatDate, formatFullDate, formatPrice } from "@/lib/format";
 import { iconProps } from "@/lib/icons";
 import { parseOfferSearch } from "@/lib/search";
 import { cn } from "@/lib/utils";
@@ -45,6 +45,7 @@ export const Route = createFileRoute("/offer/$id")({
 function OfferPage() {
   const { id } = Route.useParams();
   const search = Route.useSearch();
+  const router = useRouter();
   const offer = useOffer(id);
   const source = search.from ?? "direct";
 
@@ -67,6 +68,13 @@ function OfferPage() {
     <Link
       to="/"
       search={{ budget: search.budget, sort: search.sort, simulate: search.simulate }}
+      onClick={(event) => {
+        // Пришли из подборки — возвращаемся по истории: бюджет, сортировка и прокрутка на месте.
+        if (search.from !== "catalog" || !router.history.canGoBack()) return;
+        if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+        event.preventDefault();
+        router.history.back();
+      }}
       className={cn(buttonVariants({ variant: "outline", size: "sm" }), "self-start")}
     >
       <ArrowLeft {...iconProps} />
@@ -129,6 +137,9 @@ function OfferDetails({ offer }: { offer: Offer }) {
   const left = daysLeft(offer.valid_to);
   const expired = left !== null && left < 0;
   const channels = offer.channels.map((channel) => copy.channels[channel]).join(", ");
+  const trackLink = () => {
+    void api.trackEvent("offer_link_clicked", { offer_id: offer.id, brand_id: offer.brand.id });
+  };
 
   return (
     <article className="sticker flex flex-col gap-6 rounded-[20px] bg-card p-5 sm:p-8">
@@ -193,15 +204,10 @@ function OfferDetails({ offer }: { offer: Offer }) {
               href={offer.source_url}
               target="_blank"
               rel="noopener noreferrer"
-              onClick={() => {
-                void api.trackEvent("offer_link_clicked", {
-                  offer_id: offer.id,
-                  brand_id: offer.brand.id,
-                });
-              }}
+              onClick={trackLink}
               className={cn(
                 buttonVariants({ variant: "pink" }),
-                "h-auto max-w-full py-2 text-center whitespace-normal",
+                "h-auto max-w-full py-2 text-center whitespace-normal max-sm:hidden",
               )}
             >
               {copy.offer.source}
@@ -209,10 +215,33 @@ function OfferDetails({ offer }: { offer: Offer }) {
             </a>
           ) : null}
         </div>
-        {!expired ? (
-          <p className="text-sm text-muted-foreground">{copy.offer.sourceHint}</p>
-        ) : null}
+        {!expired ? <p className="text-sm text-muted-foreground">{copy.offer.sourceHint}</p> : null}
       </div>
+
+      {!expired ? (
+        <div
+          data-bottom-bar
+          className="fixed inset-x-0 bottom-0 z-40 flex min-h-20 items-center gap-3 border-t-[2.5px] border-ink bg-card px-4 pt-2 pb-[calc(0.5rem+env(safe-area-inset-bottom,0px))] sm:hidden"
+        >
+          <p className="shrink-0 font-display text-2xl font-extrabold whitespace-nowrap">
+            <span className="sr-only">{copy.card.price}: </span>
+            {formatPrice(offer.price)}
+          </p>
+          <a
+            href={offer.source_url}
+            target="_blank"
+            rel="noopener noreferrer"
+            onClick={trackLink}
+            className={cn(
+              buttonVariants({ variant: "pink", size: "sm" }),
+              "h-auto min-w-0 flex-1 py-1.5 text-center leading-tight whitespace-normal",
+            )}
+          >
+            {copy.offer.source}
+            <ExternalLink {...iconProps} />
+          </a>
+        </div>
+      ) : null}
     </article>
   );
 }

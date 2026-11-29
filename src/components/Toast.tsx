@@ -70,7 +70,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
       setCurrent({ ...toast, id: counter.current });
       timer.current = window.setTimeout(
         () => setCurrent(null),
-        toast.kind === "success" ? SUCCESS_MS : ERROR_MS,
+        toast.kind === "success" && !toast.action ? SUCCESS_MS : ERROR_MS,
       );
     },
     [clearTimer],
@@ -85,7 +85,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
       {children}
       <div
         aria-live="polite"
-        className="pointer-events-none fixed inset-x-4 bottom-4 z-50 flex justify-center"
+        className="pointer-events-none fixed inset-x-4 bottom-[calc(1rem+var(--bottom-bar,0px))] z-50 flex justify-center"
       >
         {current ? (
           <div
@@ -105,6 +105,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
               {current.action ? (
                 <Button
                   size="sm"
+                  variant={current.kind === "success" ? "outline" : "default"}
                   onClick={() => {
                     const action = current.action;
                     dismiss();

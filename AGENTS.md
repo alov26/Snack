@@ -28,3 +28,14 @@ use the editor.
   own key and store it in Secrets.
 - **Secrets.** Lovable manages them. Do not put secret values in the repo.
 <!-- LOVABLE:END -->
+
+## Project rules
+
+- **Data layer.** Components, hooks and routes read and write data only through `api` from `src/lib/api/index.ts`; never import `mockApi`, `mockData` or a Supabase client elsewhere (tests excepted). Why: the backend is built separately and swapped in via `VITE_API_MODE`.
+- **No backend here.** Do not enable Lovable Cloud, add tables, migrations, auth or `@supabase/supabase-js`. Why: another developer owns the backend; `supabaseApi.ts` stays a documented stub.
+- **Client-side data.** Pages fetch with TanStack Query hooks from `src/hooks` (`useQuery`), not route loaders. Why: the API depends on the browser (localStorage, `?simulate=`), so it cannot run during SSR.
+- **Routing.** TanStack Router file routes in `src/routes` (no react-router-dom, no `src/pages`). Why: the stack is fixed.
+- **Copy.** Every user-facing string lives in `src/lib/copy.ts`; formatting helpers in `src/lib/format.ts`; `CITY_LABEL` and budget limits in `src/lib/config.ts`. Why: one place to edit texts and constants.
+- **Favorites.** No optimistic updates: UI confirms a save only after the API resolves (`useFavoriteToggle`). Why: explicit product requirement.
+- **Styling.** Sticker look via `sticker` / `press` utilities and palette tokens in `src/styles.css`; text on colored fills is always `text-ink`; lucide icons with `iconProps` (stroke 2.5), no emoji. Why: design system consistency.
+- **Analytics.** Events go through `api.trackEvent` with `void`, never awaited in UI paths. Why: tracking must not block or break the interface.

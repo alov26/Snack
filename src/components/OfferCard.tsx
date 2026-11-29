@@ -1,0 +1,75 @@
+import { Link, useSearch } from "@tanstack/react-router";
+import { ArrowRight, Clock } from "lucide-react";
+
+import { OfferBadges } from "@/components/Badges";
+import { BrandPill } from "@/components/BrandPill";
+import { FavoriteButton } from "@/components/FavoriteButton";
+import { PriceSticker } from "@/components/PriceSticker";
+import { buttonVariants } from "@/components/ui/button";
+import type { Offer, SortOrder } from "@/lib/api";
+import { copy } from "@/lib/copy";
+import { formatDate, isExpired } from "@/lib/format";
+import { iconProps } from "@/lib/icons";
+import type { OfferSource } from "@/lib/search";
+import { cn } from "@/lib/utils";
+
+interface OfferCardProps {
+  offer: Offer;
+  /** Порядковый номер в сетке — для чередования наклона ценника. */
+  index: number;
+  from: OfferSource;
+  /** Бюджет и сортировка, с которыми вернуться в каталог. */
+  back?: { budget: number; sort: SortOrder } | undefined;
+}
+
+export function OfferCard({ offer, index, from, back }: OfferCardProps) {
+  const { simulate } = useSearch({ strict: false });
+  const expired = isExpired(offer.valid_to);
+
+  return (
+    <article
+      className={cn(
+        "sticker flex h-full flex-col gap-3 rounded-[20px] bg-card p-4",
+        expired && "bg-paper grayscale",
+      )}
+    >
+      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+        <BrandPill brand={offer.brand} />
+        <p className="text-sm text-muted-foreground">
+          {offer.channels.map((channel) => copy.channels[channel]).join(" · ")}
+        </p>
+      </div>
+
+      <OfferBadges offer={offer} />
+
+      <h2 className="font-display text-lg leading-snug font-bold break-words">{offer.title}</h2>
+      <p className="line-clamp-2 text-muted-foreground">{offer.composition.join(", ")}</p>
+
+      <div className="mt-auto flex flex-wrap items-end justify-between gap-x-3 gap-y-3 pt-2">
+        <PriceSticker offer={offer} tilt={index % 2 === 0 ? "left" : "right"} />
+        <p className="inline-flex items-center gap-1.5 text-sm font-semibold">
+          <Clock {...iconProps} className="size-4 shrink-0" />
+          {offer.valid_to ? copy.card.until(formatDate(offer.valid_to)) : copy.card.noExpiry}
+        </p>
+      </div>
+
+      <div className="flex flex-wrap gap-2 pt-1">
+        <FavoriteButton
+          offer={offer}
+          mode={from === "favorites" ? "remove" : "toggle"}
+          className="flex-1"
+        />
+        <Link
+          to="/offer/$id"
+          params={{ id: offer.id }}
+          search={{ from, budget: back?.budget, sort: back?.sort, simulate }}
+          aria-label={copy.card.moreAria(offer.title)}
+          className={cn(buttonVariants({ variant: "outline", size: "sm" }), "flex-1")}
+        >
+          {copy.card.more}
+          <ArrowRight {...iconProps} />
+        </Link>
+      </div>
+    </article>
+  );
+}

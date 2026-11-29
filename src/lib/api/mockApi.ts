@@ -1,0 +1,175 @@
+import { todayIso } from "../format";
+import { getMockOffers } from "./mockData";
+import { ApiError, type Api, type EventName, type FavoriteItem, type Offer } from "./types";
+
+const KEYS = {
+  favorites: "perekus.favorites",
+  events: "perekus.events",
+  anonId: "perekus.anon_id",
+} as const;
+
+const MAX_STORED_EVENTS = 500;
+
+/** Режимы для проверки состояний: добавьте к адресу ?simulate=error | save_error | slow | empty. */
+type Simulate = "error" | "save_error" | "slow" | "empty";
+
+interface StoredFavorite {
+  offer_id: string;
+  saved_at: string;
+}
+
+interface StoredEvent {
+  event_id: string;
+  anon_id: string;
+  session_id: string;
+  name: EventName;
+  params: Record<string, unknown>;
+  created_at: string;
+  is_test: true;
+}
+
+function getSimulate(): Simulate | null {
+  if (typeof window === "undefined") return null;
+  const value = new URLSearchParams(window.location.search).get("simulate");
+  return value === "error" || value === "save_error" || value === "slow" || value === "empty"
+    ? value
+    : null;
+}
+
+function wait(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/** Имитирует сеть: задержка и, в режимах симуляции, ошибка. */
+async function respond(kind: "read" | "write"): Promise<Simulate | null> {
+  const mode = getSimulate();
+  await wait(mode === "slow" ? 3000 : 300 + Math.floor(Math.random() * 401));
+  if (mode === "error" || (mode === "save_error" && kind === "write")) {
+    throw new ApiError("network", "Simulated network error");
+  }
+  return mode;
+}
+
+function storage(): Storage {
+  if (typeof window === "undefined") throw new ApiError("unknown", "Storage is unavailable");
+  try {
+    return window.localStorage;
+  } catch {
+    throw new ApiError("unknown", "Storage is unavailable");
+  }
+}
+
+function readList(key: string): unknown[] {
+  const raw = storage().getItem(key);
+  if (!raw) return [];
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function isStoredFavorite(value: unknown): value is StoredFavorite {
+  if (typeof value !== "object" || value === null) return false;
+  const record = value as Record<string, unknown>;
+  return typeof record["offer_id"] === "string" && typeof record["saved_at"] === "string";
+}
+
+function readFavorites(): StoredFavorite[] {
+  return readList(KEYS.favorites).filter(isStoredFavorite);
+}
+
+function writeFavorites(items: StoredFavorite[]): void {
+  try {
+    storage().setItem(KEYS.favorites, JSON.stringify(items));
+  } catch (error) {
+    throw error instanceof ApiError ? error : new ApiError("unknown", "Storage write failed");
+  }
+}
+
+function uuid(): string {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return crypto.randomUUID();
+  }
+  return "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, (char) => {
+    const random = Math.floor(Math.random() * 16);
+    return (char === "x" ? random : (random & 0x3) | 0x8).toString(16);
+  });
+}
+
+/** Анонимный идентификатор: он же пользователь и сессия. */
+function getAnonId(): string {
+  const store = storage();
+  const existing = store.getItem(KEYS.anonId);
+  if (existing) return existing;
+  const created = uuid();
+  store.setItem(KEYS.anonId, created);
+  return created;
+}
+
+function isActive(offer: Offer): boolean {
+  return offer.valid_to === null || offer.valid_to >= todayIso();
+}
+
+export const mockApi: Api = {
+  async listOffers({ maxPrice, sort }) {
+    const mode = await respond("read");
+    if (mode === "empty") return [];
+    const direction = sort === "price_asc" ? 1 : -1;
+    return getMockOffers()
+      .filter((offer) => isActive(offer) && offer.price <= maxPrice)
+      .sort((a, b) => (a.price - b.price) * direction);
+  },
+
+  async getOffer(id) {
+    await respond("read");
+    return getMockOffers().find((offer) => offer.id === id) ?? null;
+  },
+
+  async listFavorites() {
+    await respond("read");
+    const offers = getMockOffers();
+    const items: FavoriteItem[] = [];
+    for (const stored of readFavorites()) {
+      const offer = offers.find((candidate) => candidate.id === stored.offer_id);
+      if (offer) items.push({ offer, saved_at: stored.saved_at });
+    }
+    return items.sort((a, b) => b.saved_at.localeCompare(a.saved_at));
+  },
+
+  async addFavorite(offerId) {
+    await respond("write");
+    if (!getMockOffers().some((offer) => offer.id === offerId)) {
+      throw new ApiError("not_found", "Offer not found");
+    }
+    const favorites = readFavorites();
+    if (favorites.some((item) => item.offer_id === offerId)) return;
+    writeFavorites([...favorites, { offer_id: offerId, saved_at: new Date().toISOString() }]);
+  },
+
+  async removeFavorite(offerId) {
+    await respond("write");
+    writeFavorites(readFavorites().filter((item) => item.offer_id !== offerId));
+  },
+
+  async trackEvent(name, params = {}) {
+    try {
+      const anonId = getAnonId();
+      const event: StoredEvent = {
+        event_id: uuid(),
+        anon_id: anonId,
+        session_id: anonId,
+        name,
+        params,
+        created_at: new Date().toISOString(),
+        is_test: true,
+      };
+      const events = [...readList(KEYS.events), event].slice(-MAX_STORED_EVENTS);
+      storage().setItem(KEYS.events, JSON.stringify(events));
+      console.debug("[perekus:event]", name, params);
+    } catch {
+      // Аналитика никогда не должна ломать интерфейс.
+    }
+  },
+};

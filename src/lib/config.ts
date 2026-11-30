@@ -1,5 +1,5 @@
 /** Город, для которого собраны акции. Меняется только здесь. */
-export const CITY_LABEL: string = "[ГОРОД]";
+export const CITY_LABEL: string = "Москва";
 /** Заглушка: пока город не выбран, строка с городом в подвале не показывается. */
 export const CITY_PLACEHOLDER = "[ГОРОД]";
 

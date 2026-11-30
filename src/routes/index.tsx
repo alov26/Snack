@@ -1,5 +1,4 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { GraduationCap } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { BudgetForm } from "@/components/BudgetForm";
@@ -15,7 +14,6 @@ import { validateBudget } from "@/lib/budget";
 import { DEBOUNCE_MS, DEFAULT_BUDGET, MAX_BUDGET } from "@/lib/config";
 import { copy } from "@/lib/copy";
 import { iconProps } from "@/lib/icons";
-import { allDemo } from "@/lib/catalog";
 import {
   brandSlug,
   countActiveFilters,
@@ -207,8 +205,6 @@ function CatalogPage() {
   const back = { budget, sort };
   const largerChips = copy.catalog.emptyChips.filter((chip) => chip.value > budget);
 
-  const hideDemoBadges = offers.data ? allDemo(offers.data) : false;
-
   return (
     <div className="mx-auto flex max-w-[1120px] flex-col gap-5 px-4 py-4 sm:py-6">
       <section className="sticker grid grid-cols-1 gap-x-8 gap-y-3 rounded-[20px] bg-yellow p-4 sm:gap-y-4 sm:px-6 sm:py-5 lg:grid-cols-[minmax(0,1fr)_minmax(0,360px)] lg:items-center">
@@ -267,13 +263,6 @@ function CatalogPage() {
       />
 
       <section aria-labelledby="results-title" className="flex flex-col gap-4">
-        {hideDemoBadges ? (
-          <p className="inline-flex items-center gap-1.5 self-start rounded-full border-2 border-ink bg-card px-3 py-0.5 text-xs font-semibold">
-            <GraduationCap {...iconProps} className="size-3.5 shrink-0" />
-            {copy.catalog.demoBanner}
-          </p>
-        ) : null}
-
         <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3">
           <h2
             id="results-title"
@@ -347,7 +336,7 @@ function CatalogPage() {
                   index={index}
                   from="catalog"
                   back={back}
-                  hideDemoBadge={hideDemoBadges}
+                  hideDemoBadge
                 />
               </li>
             ))}

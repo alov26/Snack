@@ -15,8 +15,9 @@ Lovable, not by hand. With the [Lovable MCP](https://mcp.lovable.dev)
 connected, `send_message` asks Lovable to do it; otherwise ask the user to
 use the editor.
 
-- **Database.** Do not add or edit `supabase/migrations/` or `drizzle/`.
-  Ask Lovable to change the schema.
+- **Lovable-managed database.** Do not hand-edit `supabase/migrations/` or `drizzle/`.
+  Ask Lovable to change any schema it manages. The external Snack Supabase project
+  is maintained by this team and follows the project rule below.
 - **Generated files.** Do not edit a file whose header says it is automatically
   generated.
 - **AI gateway.** Keep model calls on Lovable's gateway, and keep
@@ -32,7 +33,7 @@ use the editor.
 ## Project rules
 
 - **Data layer.** Components, hooks and routes read and write data only through `api` from `src/lib/api/index.ts`; never import `mockApi`, `mockData` or a Supabase client elsewhere (tests excepted). Why: the backend is built separately and swapped in via `VITE_API_MODE`.
-- **No backend here.** Do not enable Lovable Cloud, add tables, migrations, auth or `@supabase/supabase-js`. Why: another developer owns the backend; `supabaseApi.ts` stays a documented stub.
+- **Supabase backend.** The team owns the external Supabase project's schema, Auth, and RLS. Keep its SQL under `backend/supabase/` and apply it to the agreed project through Supabase MCP. Keep the browser client inside `src/lib/api/` and use only the public client key. Lovable hosts the frontend.
 - **Client-side data.** Pages fetch with TanStack Query hooks from `src/hooks` (`useQuery`), not route loaders. Why: the API depends on the browser (localStorage, `?simulate=`), so it cannot run during SSR.
 - **Routing.** TanStack Router file routes in `src/routes` (no react-router-dom, no `src/pages`). Why: the stack is fixed.
 - **Copy.** Every user-facing string lives in `src/lib/copy.ts`; formatting helpers in `src/lib/format.ts`; `CITY_LABEL` and budget limits in `src/lib/config.ts`. Why: one place to edit texts and constants.

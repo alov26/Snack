@@ -1,55 +1,132 @@
-import type { Api } from "./types";
+import { todayIso } from "../format";
+import { getSupabaseClient, getSupabaseUserId, supabaseError } from "./supabaseClient";
+import { ApiError, type Api, type Brand, type FavoriteItem, type Offer } from "./types";
 
-/**
- * Заглушка боевого API. Включается через VITE_API_MODE=supabase.
- *
- * Как подключить backend (делает отдельный разработчик):
- * 1. Установить @supabase/supabase-js и создать клиент из переменных окружения
- *    VITE_SUPABASE_URL и VITE_SUPABASE_ANON_KEY (публичный anon-ключ, не service role).
- * 2. Таблицы:
- *    - brands    (id, name, logo_url, official_url, color)
- *    - offers    (id, brand_id -> brands.id, title, price, old_price, composition text[],
- *                 conditions, restrictions, city, channels text[], valid_from, valid_to,
- *                 source_url, checked_at, is_demo,
- *                 categories text[], emoji text null)
- *    - favorites (user_id -> auth.users.id, offer_id -> offers.id, saved_at;
- *                 уникальный ключ (user_id, offer_id) — для идемпотентного addFavorite)
- *    - events    (event_id, anon_id, session_id, name, params jsonb, created_at, is_test)
- * 3. Анонимная авторизация: при первом запросе вызвать supabase.auth.signInAnonymously()
- *    и использовать auth.uid() как идентификатор пользователя.
- * 4. RLS: brands и offers — только чтение для всех; favorites — select/insert/delete
- *    только своих строк (user_id = auth.uid()); events — только insert.
- * 5. Соответствие методов:
- *    - listOffers: offers + brand, price <= maxPrice, (valid_to is null or valid_to >= today),
- *      сортировка по price.
- *    - getOffer: одна запись по id (включая просроченные), иначе null.
- *    - listFavorites: favorites + offer + brand, сортировка saved_at desc.
- *    - addFavorite: upsert по (user_id, offer_id).
- *    - removeFavorite: delete по (user_id, offer_id).
- *    - trackEvent: insert в events, ошибки проглатывать.
- * 6. Ошибки приводить к ApiError с кодами network | forbidden | not_found | unknown.
- */
-function notImplemented(): never {
-  throw new Error("not implemented");
+const OFFER_COLUMNS = `
+  id, title, price, old_price, composition, conditions, restrictions, city, channels,
+  valid_from, valid_to, source_url, checked_at, is_demo, categories, emoji,
+  brand:brands!inner(id, name, logo_url, official_url, color)
+`;
+const PAGE_SIZE = 500;
+const SESSION_ID_KEY = "perekus.supabase.session_id";
+
+type OfferRow = Omit<Offer, "brand"> & { brand: Omit<Brand, "color"> & { color: string | null } };
+type FavoriteRow = { offer: OfferRow; saved_at: string };
+
+function toOffer({ brand: { color, ...brand }, ...offer }: OfferRow): Offer {
+  return { ...offer, brand: color === null ? brand : { ...brand, color } };
+}
+
+async function readPages<Row>(
+  read: (
+    from: number,
+    to: number,
+  ) => PromiseLike<{
+    data: Row[] | null;
+    error: { code: string; message: string } | null;
+    status: number;
+  }>,
+): Promise<Row[]> {
+  const rows: Row[] = [];
+  for (let offset = 0; ; offset += PAGE_SIZE) {
+    const { data, error, status } = await read(offset, offset + PAGE_SIZE - 1);
+    if (error) throw supabaseError(error, status);
+    if (!data) throw new ApiError("unknown");
+    rows.push(...data);
+    if (data.length < PAGE_SIZE) return rows;
+  }
+}
+
+function getSessionId(): string {
+  const existing = window.sessionStorage.getItem(SESSION_ID_KEY);
+  if (existing) return existing;
+  const created = window.crypto.randomUUID();
+  window.sessionStorage.setItem(SESSION_ID_KEY, created);
+  return created;
 }
 
 export const supabaseApi: Api = {
-  async listOffers() {
-    return notImplemented();
+  async listOffers({ maxPrice, sort }) {
+    const client = getSupabaseClient();
+    const today = todayIso();
+    const rows = await readPages<OfferRow>((from, to) =>
+      client
+        .from("offers")
+        .select(OFFER_COLUMNS)
+        .lte("price", maxPrice)
+        .or(`valid_from.is.null,valid_from.lte.${today}`)
+        .or(`valid_to.is.null,valid_to.gte.${today}`)
+        .order("price", { ascending: sort === "price_asc" })
+        .order("id")
+        .range(from, to)
+        .overrideTypes<OfferRow[], { merge: false }>(),
+    );
+    return rows.map(toOffer);
   },
-  async getOffer() {
-    return notImplemented();
+
+  async getOffer(id) {
+    const { data, error, status } = await getSupabaseClient()
+      .from("offers")
+      .select(OFFER_COLUMNS)
+      .eq("id", id)
+      .maybeSingle()
+      .overrideTypes<OfferRow, { merge: false }>();
+    if (error) throw supabaseError(error, status);
+    return data ? toOffer(data) : null;
   },
+
   async listFavorites() {
-    return notImplemented();
+    const client = getSupabaseClient();
+    const userId = await getSupabaseUserId();
+    const rows = await readPages<FavoriteRow>((from, to) =>
+      client
+        .from("favorites")
+        .select(`saved_at, offer:offers!inner(${OFFER_COLUMNS})`)
+        .eq("user_id", userId)
+        .order("saved_at", { ascending: false })
+        .order("offer_id")
+        .range(from, to)
+        .overrideTypes<FavoriteRow[], { merge: false }>(),
+    );
+    return rows.map(({ offer, saved_at }): FavoriteItem => ({ offer: toOffer(offer), saved_at }));
   },
-  async addFavorite() {
-    return notImplemented();
+
+  async addFavorite(offerId) {
+    const client = getSupabaseClient();
+    const userId = await getSupabaseUserId();
+    const { error, status } = await client
+      .from("favorites")
+      .upsert(
+        { user_id: userId, offer_id: offerId },
+        { onConflict: "user_id,offer_id", ignoreDuplicates: true },
+      );
+    if (error) throw supabaseError(error, status);
   },
-  async removeFavorite() {
-    return notImplemented();
+
+  async removeFavorite(offerId) {
+    const client = getSupabaseClient();
+    const userId = await getSupabaseUserId();
+    const { error, status } = await client
+      .from("favorites")
+      .delete()
+      .eq("user_id", userId)
+      .eq("offer_id", offerId);
+    if (error) throw supabaseError(error, status);
   },
-  async trackEvent() {
-    return notImplemented();
+
+  async trackEvent(name, params = {}) {
+    try {
+      const client = getSupabaseClient();
+      const userId = await getSupabaseUserId();
+      await client.from("events").insert({
+        user_id: userId,
+        session_id: getSessionId(),
+        name,
+        params,
+        is_test: !import.meta.env.PROD,
+      });
+    } catch {
+      // Analytics must never interrupt the UI.
+    }
   },
 };

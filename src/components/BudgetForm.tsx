@@ -1,5 +1,5 @@
 import { Search } from "lucide-react";
-import type { FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 
 import { Button } from "@/components/ui/button";
 import { BUDGET_CHIPS } from "@/lib/config";
@@ -18,8 +18,16 @@ const INPUT_ID = "budget-input";
 const ERROR_ID = "budget-error";
 
 export function BudgetForm({ value, invalid, onChange, onSubmit, onPick }: BudgetFormProps) {
+  // Ошибка появляется после ухода из поля или нажатия кнопки, а не пока человек перепечатывает сумму.
+  const [touched, setTouched] = useState(false);
+  useEffect(() => {
+    if (!invalid) setTouched(false);
+  }, [invalid]);
+  const showError = invalid && touched;
+
   const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    setTouched(true);
     onSubmit();
   };
 
@@ -37,8 +45,9 @@ export function BudgetForm({ value, invalid, onChange, onSubmit, onPick }: Budge
             autoComplete="off"
             value={value}
             onChange={(event) => onChange(event.target.value)}
-            aria-invalid={invalid}
-            aria-describedby={invalid ? ERROR_ID : undefined}
+            onBlur={() => setTouched(true)}
+            aria-invalid={showError}
+            aria-describedby={showError ? ERROR_ID : undefined}
             className="sticker h-14 w-full rounded-2xl bg-card pr-12 pl-4 font-display text-2xl font-bold text-ink"
           />
           <span
@@ -53,7 +62,7 @@ export function BudgetForm({ value, invalid, onChange, onSubmit, onPick }: Budge
           {copy.catalog.submit}
         </Button>
       </div>
-      {invalid ? (
+      {showError ? (
         <p
           id={ERROR_ID}
           role="alert"

@@ -37,5 +37,5 @@ use the editor.
 - **Routing.** TanStack Router file routes in `src/routes` (no react-router-dom, no `src/pages`). Why: the stack is fixed.
 - **Copy.** Every user-facing string lives in `src/lib/copy.ts`; formatting helpers in `src/lib/format.ts`; `CITY_LABEL` and budget limits in `src/lib/config.ts`. Why: one place to edit texts and constants.
 - **Favorites.** No optimistic updates: UI confirms a save only after the API resolves (`useFavoriteToggle`). Why: explicit product requirement.
-- **Styling.** Sticker look via `sticker` / `press` utilities and palette tokens in `src/styles.css`; text on colored fills is always `text-ink`; lucide icons with `iconProps` (stroke 2.5), no emoji. Why: design system consistency.
+- **Styling.** Sticker look via `sticker` / `press` utilities and palette tokens in `src/styles.css`; text on colored fills is always `text-ink`; lucide icons with `iconProps` (stroke 2.5); emoji only as offer stickers (`Offer.emoji`) and in filter labels from `copy.filters`, never as UI icons. Why: design system consistency.
 - **Analytics.** Events go through `api.trackEvent` with `void`, never awaited in UI paths. Why: tracking must not block or break the interface.

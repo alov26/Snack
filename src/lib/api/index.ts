@@ -13,6 +13,7 @@ export type {
   Api,
   ApiErrorCode,
   Brand,
+  Category,
   Channel,
   EventName,
   FavoriteItem,

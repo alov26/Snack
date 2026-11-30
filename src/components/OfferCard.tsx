@@ -3,6 +3,7 @@ import { ArrowRight, Clock } from "lucide-react";
 
 import { OfferBadges } from "@/components/Badges";
 import { BrandPill } from "@/components/BrandPill";
+import { EmojiSticker } from "@/components/EmojiSticker";
 import { FavoriteButton } from "@/components/FavoriteButton";
 import { PriceSticker } from "@/components/PriceSticker";
 import { buttonVariants } from "@/components/ui/button";
@@ -26,6 +27,8 @@ interface OfferCardProps {
 export function OfferCard({ offer, index, from, back, hideDemoBadge = false }: OfferCardProps) {
   const { simulate } = useSearch({ strict: false });
   const expired = isExpired(offer.valid_to);
+  // Справа сверху стоит наклейка: текст рядом с ней получает отступ.
+  const hasSticker = Boolean(offer.emoji);
 
   return (
     <article
@@ -34,16 +37,35 @@ export function OfferCard({ offer, index, from, back, hideDemoBadge = false }: O
         expired && "bg-paper grayscale",
       )}
     >
-      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+      {offer.emoji ? (
+        // Наклейка выступает за край карточки на 12px и не перехватывает клики.
+        <EmojiSticker
+          emoji={offer.emoji}
+          brand={offer.brand}
+          className="pointer-events-none absolute -top-3 -right-3 z-[2]"
+        />
+      ) : null}
+
+      <div
+        className={cn(
+          "flex flex-wrap items-center justify-between gap-x-3 gap-y-1",
+          hasSticker && "pr-14",
+        )}
+      >
         <BrandPill brand={offer.brand} />
         <p className="text-sm text-muted-foreground">
           {offer.channels.map((channel) => copy.channels[channel]).join(" · ")}
         </p>
       </div>
 
-      <OfferBadges offer={offer} hideDemo={hideDemoBadge} />
+      <OfferBadges offer={offer} hideDemo={hideDemoBadge} className={hasSticker ? "pr-14" : ""} />
 
-      <h2 className="font-display text-lg leading-snug font-bold break-words">
+      <h2
+        className={cn(
+          "font-display text-lg leading-snug font-bold break-words",
+          hasSticker && "pr-12",
+        )}
+      >
         {/* Ссылка растянута на всю карточку; кнопки ниже лежат поверх неё. */}
         <Link
           to="/offer/$id"

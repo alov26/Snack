@@ -3,6 +3,7 @@ import { GraduationCap } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { BudgetForm } from "@/components/BudgetForm";
+import { CatalogFilters } from "@/components/CatalogFilters";
 import { OfferCard } from "@/components/OfferCard";
 import { OfferGridSkeleton } from "@/components/Skeletons";
 import { SortToggle } from "@/components/SortToggle";
@@ -15,7 +16,17 @@ import { DEBOUNCE_MS, DEFAULT_BUDGET, MAX_BUDGET } from "@/lib/config";
 import { copy } from "@/lib/copy";
 import { iconProps } from "@/lib/icons";
 import { allDemo } from "@/lib/catalog";
-import { DEFAULT_SORT, parseCatalogSearch } from "@/lib/search";
+import {
+  brandSlug,
+  countActiveFilters,
+  filterOffers,
+  joinList,
+  listBrands,
+  splitList,
+  toggleItem,
+  type OfferFilters,
+} from "@/lib/filters";
+import { DEFAULT_SORT, parseCatalogSearch, type CatalogSearch } from "@/lib/search";
 import { cn } from "@/lib/utils";
 
 // The home route ships no og:image, so serve-time hosting can inject the
@@ -113,6 +124,86 @@ function CatalogPage() {
     apply(amount, sort);
   };
 
+  // Фильтры живут в адресе страницы и применяются на клиенте поверх выдачи по бюджету.
+  const setFilters = useCallback(
+    (patch: Partial<CatalogSearch>) => {
+      void navigate({
+        to: ".",
+        search: (prev) => ({ ...prev, ...patch }),
+        replace: true,
+        resetScroll: false,
+      });
+    },
+    [navigate],
+  );
+
+  const urlQuery = search.q ?? "";
+  const [queryInput, setQueryInput] = useState(urlQuery);
+
+  // Поиск попадает в адрес и в аналитику с задержкой после ввода.
+  useEffect(() => {
+    const next = queryInput.trim();
+    if (next === urlQuery) return;
+    const timer = window.setTimeout(() => {
+      setFilters({ q: next.length > 0 ? next : undefined });
+      void api.trackEvent("filter_applied", {
+        type: "query",
+        value: next,
+        active: next.length > 0,
+      });
+    }, DEBOUNCE_MS);
+    return () => window.clearTimeout(timer);
+  }, [queryInput, urlQuery, setFilters]);
+
+  // Поиск в адресе изменился (назад/вперёд, сброс) — поле показывает его.
+  useEffect(() => {
+    setQueryInput((current) => (current.trim() === urlQuery ? current : urlQuery));
+  }, [urlQuery]);
+
+  const brands = listBrands(offers.data ?? []);
+  const brandSlugs = brands.map(brandSlug);
+  // Сети из адреса, которых нет в выдаче, не учитываются.
+  const knownBrands = (raw: string | undefined) =>
+    offers.data ? splitList(raw).filter((slug) => brandSlugs.includes(slug)) : splitList(raw);
+
+  const filters: OfferFilters = {
+    query: queryInput,
+    categories: splitList(search.cat),
+    brands: knownBrands(search.brand),
+    hiddenBrands: knownBrands(search.hide),
+    soon: search.soon === 1,
+  };
+  const activeFilters = countActiveFilters(filters);
+  const visibleOffers = filterOffers(offers.data ?? [], filters);
+
+  const toggleFilter = (
+    key: "cat" | "brand" | "hide",
+    type: "category" | "brand" | "hide_brand",
+    current: readonly string[],
+    value: string,
+  ) => {
+    const next = toggleItem(current, value);
+    setFilters({ [key]: joinList(next) });
+    void api.trackEvent("filter_applied", { type, value, active: next.includes(value) });
+  };
+
+  const toggleSoon = () => {
+    const active = !filters.soon;
+    setFilters({ soon: active ? 1 : undefined });
+    void api.trackEvent("filter_applied", { type: "soon", value: "soon", active });
+  };
+
+  const resetFilters = () => {
+    setQueryInput("");
+    setFilters({
+      q: undefined,
+      cat: undefined,
+      brand: undefined,
+      hide: undefined,
+      soon: undefined,
+    });
+  };
+
   const back = { budget, sort };
   const largerChips = copy.catalog.emptyChips.filter((chip) => chip.value > budget);
 
@@ -159,6 +250,22 @@ function CatalogPage() {
         </ol>
       </section>
 
+      <CatalogFilters
+        query={queryInput}
+        onQueryChange={setQueryInput}
+        categories={filters.categories}
+        onToggleCategory={(value) => toggleFilter("cat", "category", filters.categories, value)}
+        brands={brands}
+        selectedBrands={filters.brands}
+        hiddenBrands={filters.hiddenBrands}
+        onToggleBrand={(value) => toggleFilter("brand", "brand", filters.brands, value)}
+        onToggleHidden={(value) => toggleFilter("hide", "hide_brand", filters.hiddenBrands, value)}
+        soon={filters.soon}
+        onToggleSoon={toggleSoon}
+        activeCount={activeFilters}
+        onReset={resetFilters}
+      />
+
       <section aria-labelledby="results-title" className="flex flex-col gap-4">
         {hideDemoBadges ? (
           <p className="inline-flex items-center gap-1.5 self-start rounded-full border-2 border-ink bg-card px-3 py-0.5 text-xs font-semibold">
@@ -175,7 +282,7 @@ function CatalogPage() {
             className="scroll-mt-4 font-display text-xl leading-snug font-bold"
           >
             {!isStale && offers.isSuccess
-              ? copy.catalog.found(offers.data.length, budget)
+              ? copy.catalog.found(visibleOffers.length, budget)
               : copy.catalog.resultsTitle}
           </h2>
           <SortToggle value={sort} onChange={(next) => apply(budget, next)} />
@@ -217,15 +324,23 @@ function CatalogPage() {
               </EmptyState>
             )}
           </div>
+        ) : visibleOffers.length === 0 ? (
+          <div className={cn("transition-opacity", isStale && "opacity-50")}>
+            <EmptyState title={copy.filters.emptyTitle} hint={copy.filters.emptyHint}>
+              <Button variant="outline" onClick={resetFilters}>
+                {copy.filters.reset}
+              </Button>
+            </EmptyState>
+          </div>
         ) : (
           <ul
             aria-busy={isStale}
             className={cn(
-              "grid grid-cols-1 gap-5 transition-opacity sm:grid-cols-2 lg:grid-cols-3",
+              "grid grid-cols-1 gap-5 pt-[18px] transition-opacity sm:grid-cols-2 lg:grid-cols-3",
               isStale && "opacity-50",
             )}
           >
-            {offers.data.map((offer, index) => (
+            {visibleOffers.map((offer, index) => (
               <li key={offer.id}>
                 <OfferCard
                   offer={offer}

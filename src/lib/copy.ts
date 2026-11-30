@@ -1,4 +1,4 @@
-import type { Channel } from "./api";
+import type { Category, Channel } from "./api";
 import { formatPrice, plural } from "./format";
 
 /** Все тексты интерфейса. */
@@ -63,6 +63,28 @@ export const copy = {
     cheapest: (price: number) => `Самая дешёвая акция — ${formatPrice(price)}`,
     showUpTo: (price: number) => `Показать до ${formatPrice(price)}`,
     demoBanner: "Данные учебные",
+  },
+  filters: {
+    title: "Фильтры",
+    toggle: (count: number) => (count > 0 ? `Фильтры (${count})` : "Фильтры"),
+    searchLabel: "Найти блюдо",
+    searchPlaceholder: "Найти блюдо, например чизбургер",
+    searchClear: "Очистить поиск",
+    categoriesLabel: "Тип еды",
+    categories: {
+      burgers: "🍔 Бургеры",
+      rolls: "🌯 Роллы и шаурма",
+      pizza: "🍕 Пицца",
+      chicken: "🍗 Курица",
+      drinks: "🥤 Напитки и десерты",
+      combo: "🥡 Комбо",
+    } satisfies Record<Category, string>,
+    brandsLabel: "Сеть",
+    hideBrand: (name: string) => `Скрыть сеть ${name}`,
+    soon: "⏳ Скоро закончится",
+    reset: "Сбросить фильтры",
+    emptyTitle: "С такими фильтрами ничего нет",
+    emptyHint: "Убери часть фильтров или увеличь бюджет.",
   },
   card: {
     save: "В избранное",

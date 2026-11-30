@@ -1,5 +1,7 @@
 export type Channel = "in_restaurant" | "app" | "delivery" | "takeaway";
 
+export type Category = "burgers" | "rolls" | "pizza" | "chicken" | "drinks" | "combo";
+
 export interface Brand {
   id: string;
   name: string;
@@ -20,6 +22,9 @@ export interface Offer {
   restrictions: string | null;
   city: string | null;
   channels: Channel[];
+  categories: Category[];
+  /** Одна-две эмодзи для наклейки на карточке, например «🍔🍵». */
+  emoji: string | null;
   /** ISO-дата. */
   valid_from: string | null;
   /** ISO-дата; null — бессрочно. */
@@ -44,7 +49,8 @@ export type EventName =
   | "favorite_saved"
   | "favorite_removed"
   | "favorite_save_failed"
-  | "offer_link_clicked";
+  | "offer_link_clicked"
+  | "filter_applied";
 
 export type ApiErrorCode = "network" | "forbidden" | "not_found" | "unknown";
 

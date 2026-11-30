@@ -10,7 +10,8 @@ import type { Api } from "./types";
  *    - brands    (id, name, logo_url, official_url, color)
  *    - offers    (id, brand_id -> brands.id, title, price, old_price, composition text[],
  *                 conditions, restrictions, city, channels text[], valid_from, valid_to,
- *                 source_url, checked_at, is_demo)
+ *                 source_url, checked_at, is_demo,
+ *                 categories text[], emoji text null)
  *    - favorites (user_id -> auth.users.id, offer_id -> offers.id, saved_at;
  *                 уникальный ключ (user_id, offer_id) — для идемпотентного addFavorite)
  *    - events    (event_id, anon_id, session_id, name, params jsonb, created_at, is_test)

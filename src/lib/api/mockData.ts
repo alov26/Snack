@@ -1,5 +1,5 @@
 import { todayIso } from "../format";
-import type { Brand, Channel, Offer } from "./types";
+import type { Brand, Category, Channel, Offer } from "./types";
 
 /** Все записи выдуманные и учебные: реальных сетей и акций здесь нет. */
 const BRANDS = {
@@ -27,6 +27,8 @@ interface Seed {
   conditions: string;
   restrictions?: string;
   channels: Channel[];
+  categories: Category[];
+  emoji: string;
   /** Через сколько дней заканчивается; null — бессрочно. */
   endsInDays: number | null;
   checkedDaysAgo: number;
@@ -41,6 +43,8 @@ const SEEDS: Seed[] = [
     conditions: "По промокоду в приложении сети. Один набор на один заказ.",
     restrictions: "Не суммируется с другими акциями.",
     channels: ["app"],
+    categories: ["burgers", "combo"],
+    emoji: "🍔🍵",
     endsInDays: 24,
     checkedDaysAgo: 0,
   },
@@ -52,6 +56,8 @@ const SEEDS: Seed[] = [
     composition: ["Ролл с курицей", "Газированный напиток 0,4 л"],
     conditions: "В будни с 12:00 до 16:00 при заказе на кассе.",
     channels: ["in_restaurant", "takeaway"],
+    categories: ["rolls"],
+    emoji: "🌯🥤",
     endsInDays: 18,
     checkedDaysAgo: 1,
   },
@@ -62,6 +68,8 @@ const SEEDS: Seed[] = [
     composition: ["Кусок пиццы «Маргарита»", "Чай 0,3 л"],
     conditions: "Действует при заказе навынос. Вкус пиццы — на выбор из трёх.",
     channels: ["takeaway"],
+    categories: ["pizza"],
+    emoji: "🍕🍵",
     endsInDays: 2,
     checkedDaysAgo: 0,
   },
@@ -73,6 +81,8 @@ const SEEDS: Seed[] = [
     conditions: "Действует весь день. При доставке — от суммы заказа 500 ₽.",
     restrictions: "Стоимость доставки оплачивается отдельно.",
     channels: ["in_restaurant", "delivery"],
+    categories: ["burgers", "combo"],
+    emoji: "🍔🍟",
     endsInDays: 31,
     checkedDaysAgo: 2,
   },
@@ -83,6 +93,8 @@ const SEEDS: Seed[] = [
     composition: ["Бургер с говядиной", "Картофель фри средний", "Напиток 0,4 л"],
     conditions: "Постоянное предложение в приложении сети.",
     channels: ["app", "in_restaurant"],
+    categories: ["burgers", "combo"],
+    emoji: "🍔🍟",
     endsInDays: null,
     checkedDaysAgo: 1,
   },
@@ -95,6 +107,8 @@ const SEEDS: Seed[] = [
     conditions: "При предъявлении студенческого билета или школьной карты.",
     restrictions: "Только в будни до 17:00.",
     channels: ["in_restaurant"],
+    categories: ["rolls", "combo"],
+    emoji: "🌯🥤",
     endsInDays: 40,
     checkedDaysAgo: 0,
   },
@@ -105,6 +119,8 @@ const SEEDS: Seed[] = [
     composition: ["Сэндвич с омлетом", "Кофе 0,2 л"],
     conditions: "С 8:00 до 11:00 при заказе в ресторане.",
     channels: ["in_restaurant"],
+    categories: ["drinks", "combo"],
+    emoji: "🥪☕",
     endsInDays: -5,
     checkedDaysAgo: 6,
   },
@@ -115,6 +131,8 @@ const SEEDS: Seed[] = [
     composition: ["Два бургера с курицей", "Картофель фри большой"],
     conditions: "При заказе через приложение или на кассе.",
     channels: ["app", "in_restaurant"],
+    categories: ["burgers", "chicken", "combo"],
+    emoji: "🍔🍟",
     endsInDays: 12,
     checkedDaysAgo: 1,
   },
@@ -126,6 +144,8 @@ const SEEDS: Seed[] = [
     conditions: "Действует при заказе навынос и в доставке.",
     restrictions: "В доставке — от суммы заказа 600 ₽.",
     channels: ["takeaway", "delivery"],
+    categories: ["burgers", "chicken", "combo"],
+    emoji: "🍔🍗",
     endsInDays: 20,
     checkedDaysAgo: 2,
   },
@@ -136,6 +156,8 @@ const SEEDS: Seed[] = [
     composition: ["Три ролла на выбор", "Картофельные дольки", "Соус"],
     conditions: "Один набор на один заказ в ресторане.",
     channels: ["in_restaurant", "takeaway"],
+    categories: ["rolls", "combo"],
+    emoji: "🌯🍟",
     endsInDays: 15,
     checkedDaysAgo: 0,
   },
@@ -147,6 +169,8 @@ const SEEDS: Seed[] = [
     conditions: "По промокоду в приложении, при самовывозе.",
     restrictions: "Не действует в праздничные дни.",
     channels: ["app", "takeaway"],
+    categories: ["pizza", "drinks"],
+    emoji: "🍕🥤",
     endsInDays: 27,
     checkedDaysAgo: 1,
   },
@@ -158,6 +182,8 @@ const SEEDS: Seed[] = [
     conditions: "Только доставка. Время доставки зависит от адреса.",
     restrictions: "Стоимость доставки оплачивается отдельно.",
     channels: ["delivery"],
+    categories: ["burgers", "chicken", "combo"],
+    emoji: "🍔🍗",
     endsInDays: 9,
     checkedDaysAgo: 2,
   },
@@ -181,6 +207,8 @@ export function getMockOffers(): Offer[] {
       restrictions: seed.restrictions ?? null,
       city: MOCK_CITY,
       channels: seed.channels,
+      categories: seed.categories,
+      emoji: seed.emoji,
       valid_from: shiftDays(-30),
       valid_to: seed.endsInDays === null ? null : shiftDays(seed.endsInDays),
       source_url: `https://example.com/offer-${number}`,

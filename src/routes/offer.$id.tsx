@@ -13,6 +13,7 @@ import { useEffect, useRef, type ReactNode } from "react";
 
 import { OfferBadges } from "@/components/Badges";
 import { BrandPill } from "@/components/BrandPill";
+import { EmojiSticker } from "@/components/EmojiSticker";
 import { FavoriteButton } from "@/components/FavoriteButton";
 import { PriceSticker } from "@/components/PriceSticker";
 import { OfferPageSkeleton } from "@/components/Skeletons";
@@ -148,7 +149,10 @@ function OfferDetails({ offer }: { offer: Offer }) {
         <OfferBadges offer={offer} />
       </div>
 
-      <h1>{offer.title}</h1>
+      <div className="flex items-center gap-4">
+        <h1 className="min-w-0 flex-1">{offer.title}</h1>
+        {offer.emoji ? <EmojiSticker emoji={offer.emoji} brand={offer.brand} size="lg" /> : null}
+      </div>
 
       <div className={cn("py-1", expired && "grayscale")}>
         <PriceSticker offer={offer} size="lg" />

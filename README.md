@@ -6,7 +6,7 @@
 НЕ делать: регистрацию с паролем, карту и геолокацию, уведомления, заказ на сайте, парсинг, платежи, админку, персональные рекомендации, ИИ-функции.
 
 # 2. Стек
-React + Vite + TypeScript (strict, без any), Tailwind CSS, shadcn/ui как база компонентов (переоформить под стиль ниже), react-router-dom, TanStack Query, lucide-react. НЕ подключай Supabase-интеграцию Lovable, НЕ создавай таблицы, миграции и авторизацию: backend делает другой человек отдельно. Все данные идут только через слой API (раздел 6).
+React + Vite + TypeScript, Tailwind CSS, shadcn/ui, TanStack Router, TanStack Query и lucide-react. Бэкенд размещается в отдельном Supabase-проекте команды. Все данные идут через слой API (раздел 6).
 
 # 3. Визуальный стиль «стикерпак» (необрутализм + яркие dopamine-цвета)
 Настроение: как наклейки и мерч — ярко, дружелюбно. Плоская графика: без градиентов, без blur и стеклянных эффектов, без размытых теней, без тёмной темы, без фото еды (картинок нет: работают цвет, типографика и стикеры), без реальных логотипов сетей.
@@ -80,7 +80,7 @@ types.ts:
 index.ts: экспортирует `api: Api`; если import.meta.env.VITE_API_MODE === 'supabase' — supabaseApi, иначе mockApi (по умолчанию mock).
 mockApi.ts: избранное и события хранит в localStorage (ключи perekus.favorites, perekus.events, perekus.anon_id = uuid, он же идентификатор пользователя и сессии); задержка ответа 300–700 мс. Режимы для тестов через query-параметр ?simulate=: error (любой запрос падает с ApiError network), save_error (падают только addFavorite и removeFavorite), slow (задержка 3 с), empty (listOffers возвращает пустой список). Каждое событие пишется в perekus.events с полями event_id (uuid), anon_id, session_id, name, params, created_at, is_test: true.
 Mock-данные: 12 ВЫДУМАННЫХ учебных записей, is_demo: true; сети «Сеть А», «Сеть Б», «Сеть В», «Сеть Г» (никаких реальных брендов); цены от 99 до 650 ₽ (бюджет 300 даёт 5–7 результатов, бюджет 50 даёт пусто); разные каналы; у 1–2 есть old_price; одна без срока (бессрочно); одна с valid_to через 2 дня (бейдж «Скоро закончится»); одна просроченная (listOffers её не возвращает, но getOffer и избранное возвращают — для проверки бейджа «Закончилась»); source_url вида https://example.com/offer-N; свежие checked_at.
-supabaseApi.ts: заглушка с той же формой, методы бросают Error('not implemented'); в комментариях — как backend подключит (VITE_SUPABASE_URL и VITE_SUPABASE_ANON_KEY, таблицы brands, offers, favorites, events, анонимная авторизация, RLS). НЕ устанавливай supabase-js и НЕ создавай таблицы.
+`supabaseApi.ts` реализует тот же контракт через Supabase. `listOffers` применяет бюджет, сортировку и границы срока действия. Фронтенд применяет остальные фильтры поверх загруженных результатов. Карточку и сохранённую акцию можно открыть после окончания срока. В ответах есть `categories`, `emoji` и вложенная сеть.
 
 # 7. События аналитики (через api.trackEvent, без блокировки UI)
 - catalog_opened — один раз при открытии каталога.
@@ -92,7 +92,7 @@ supabaseApi.ts: заглушка с той же формой, методы бр�
 - offer_link_clicked {offer_id, brand_id}.
 
 # 8. Качество кода
-Структура: src/pages, src/components (OfferCard, BudgetForm, SortToggle, Skeletons, состояния), src/hooks, src/lib/api, src/lib/format.ts (formatPrice «1 200 ₽» через Intl.NumberFormat ru-RU, formatDate «31 дек», plural). Все тексты интерфейса в одном файле src/lib/copy.ts. Без лишних зависимостей, без console.log (для mock-событий только console.debug).
+Структура: `src/routes` — маршруты, `src/components` — интерфейс, `src/hooks` — запросы TanStack Query, `src/lib/api` — общий контракт и адаптеры данных, `src/lib/format.ts` — форматирование, `src/lib/copy.ts` — тексты, `backend/supabase` — SQL отдельного проекта Supabase.
 
 # 9. Что вернуть
 Работающий сайт со всеми экранами и состояниями. В конце кратко напиши: где лежит слой API, как переключить режим на supabase, как включать симуляции ошибок.
@@ -107,13 +107,25 @@ Continue developing this project in the [Lovable editor](https://lovable.dev/pro
 - **Stay in sync**: every change made in Lovable is committed straight to this repository.
 - **Full ownership**: this code is yours. Push to `main` on GitHub and your changes sync back into Lovable, ready for your next prompt.
 
-## Development
+## Локальный запуск
 
-Prefer working locally? You need Node.js and npm — [install with nvm](https://github.com/nvm-sh/nvm#installing-and-updating).
+Установи Bun и выполни в корне проекта:
 
 ```sh
-git clone <this-repository-url>
-cd <repository-name>
-npm i
-npm run dev
+bun install
+bun dev
 ```
+
+По умолчанию используется mock-режим. `bun run test` запускает тесты, `bun run build` — сборку.
+
+## Подключение Supabase
+
+1. Внешняя БД проекта настраивается через Supabase MCP. В пустом проекте примени `backend/supabase/001_schema.sql`, затем `backend/supabase/002_demo_catalog.sql` для учебного каталога. Даты в каталоге отсчитываются от дня заполнения.
+2. В Supabase Dashboard открой **Authentication → Sign In / Providers** и включи **Allow anonymous sign-ins**. Браузер сохраняет анонимную сессию, чтобы восстановить избранное при перезагрузке.
+3. Скопируй `.env.example` в `.env.local`, укажи URL проекта и публичный ключ `publishable` или `anon`, затем перезапусти `bun dev`. Все переменные `VITE_*` публичны в клиентской сборке. Пароль БД, `service_role` и ключи `sb_secret_…` хранятся вне репозитория.
+
+События из сборок для разработки записываются с `is_test = true`. Команда читает события через панель Supabase. Для проверки доступа используй два независимых профиля браузера. Повторное добавление должно оставить одну запись, чужое избранное должно быть недоступно, попытки редактирования каталога с клиента должны отклоняться.
+
+## Ветки и публикация
+
+Рабочие изменения идут в отдельные ветки `codex/*` и вливаются через PR в ветку, подключённую к Lovable. Для публикации добавь значения из `.env.example` в среду сборки, проверь предпросмотр с Supabase и нажми **Publish** в Lovable. После обновления кода нажми **Publish changes**, чтобы обновить опубликованный сайт.

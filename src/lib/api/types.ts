@@ -50,7 +50,8 @@ export type EventName =
   | "favorite_removed"
   | "favorite_save_failed"
   | "offer_link_clicked"
-  | "filter_applied";
+  | "filter_applied"
+  | "filters_cleared";
 
 export type ApiErrorCode = "network" | "forbidden" | "not_found" | "unknown";
 

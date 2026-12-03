@@ -161,7 +161,7 @@ export const mockApi: Api = {
         anon_id: anonId,
         session_id: anonId,
         name,
-        params,
+        params: { ...params, data_mode: params.data_mode ?? "demo" },
         created_at: new Date().toISOString(),
         is_test: true,
       };

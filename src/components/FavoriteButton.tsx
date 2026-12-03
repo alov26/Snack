@@ -8,6 +8,7 @@ import { iconProps } from "@/lib/icons";
 
 interface FavoriteButtonProps {
   offer: Offer;
+  searchId?: string | undefined;
   /** toggle — «В избранное» / «Сохранено»; remove — «Убрать» на странице избранного. */
   mode?: "toggle" | "remove";
   size?: "sm" | "default";
@@ -16,11 +17,12 @@ interface FavoriteButtonProps {
 
 export function FavoriteButton({
   offer,
+  searchId,
   mode = "toggle",
   size = "sm",
   className,
 }: FavoriteButtonProps) {
-  const favorite = useFavoriteToggle(offer);
+  const favorite = useFavoriteToggle(offer, searchId);
   const spinner = <LoaderCircle {...iconProps} className="animate-spin" />;
 
   if (mode === "remove") {

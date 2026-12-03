@@ -9,9 +9,9 @@ import { SortToggle } from "@/components/SortToggle";
 import { EmptyState, ErrorState } from "@/components/States";
 import { Button } from "@/components/ui/button";
 import { useOffers } from "@/hooks/useOffers";
-import { api, type SortOrder } from "@/lib/api";
+import { api, type Offer, type SortOrder } from "@/lib/api";
 import { validateBudget } from "@/lib/budget";
-import { DEBOUNCE_MS, DEFAULT_BUDGET, MAX_BUDGET } from "@/lib/config";
+import { DEBOUNCE_MS, DEFAULT_BUDGET, MAX_BUDGET, getOffersDataMode } from "@/lib/config";
 import { copy } from "@/lib/copy";
 import { iconProps } from "@/lib/icons";
 import {
@@ -26,6 +26,47 @@ import {
 } from "@/lib/filters";
 import { DEFAULT_SORT, parseCatalogSearch, type CatalogSearch } from "@/lib/search";
 import { cn } from "@/lib/utils";
+
+type AnalyticsFilter = { type: string; value?: string; active?: boolean };
+
+function describeActiveFilters(filters: OfferFilters): AnalyticsFilter[] {
+  return [
+    ...filters.categories.map((value) => ({ type: "category", value })),
+    ...filters.brands.map((value) => ({ type: "brand", value })),
+    ...filters.hiddenBrands.map((value) => ({ type: "hide_brand", value })),
+    ...(filters.soon ? [{ type: "soon", value: "soon" }] : []),
+    ...(filters.query.trim() ? [{ type: "query", active: true }] : []),
+  ];
+}
+
+function trackFilterApplied({
+  offers,
+  filters,
+  searchId,
+  type,
+  value,
+  active,
+}: {
+  offers: readonly Offer[];
+  filters: OfferFilters;
+  searchId: string;
+  type: "category" | "brand" | "hide_brand" | "soon" | "query";
+  value?: string;
+  active: boolean;
+}) {
+  const activeFilters = describeActiveFilters(filters);
+  void api.trackEvent("filter_applied", {
+    type,
+    ...(type === "query" ? {} : { value }),
+    active,
+    ...(type === "query" ? { query_present: active } : {}),
+    search_id: searchId,
+    results_count_after: filterOffers(offers, filters).length,
+    active_filter_count: countActiveFilters(filters),
+    active_filters: activeFilters,
+    data_mode: getOffersDataMode(offers),
+  });
+}
 
 // The home route ships no og:image, so serve-time hosting can inject the
 // project's social preview (explicit og:image or latest screenshot).
@@ -59,7 +100,12 @@ function CatalogPage() {
     (nextBudget: number, nextSort: SortOrder) => {
       void navigate({
         to: ".",
-        search: (prev) => ({ ...prev, budget: nextBudget, sort: nextSort }),
+        search: (prev) => ({
+          ...prev,
+          budget: nextBudget,
+          sort: nextSort,
+          sid: window.crypto.randomUUID(),
+        }),
         replace: true,
         resetScroll: false,
       });
@@ -91,18 +137,15 @@ function CatalogPage() {
   useEffect(() => {
     if (opened.current) return;
     opened.current = true;
-    void api.trackEvent("catalog_opened");
+    if (window.sessionStorage.getItem("perekus.catalog_opened") === "true") return;
+    window.sessionStorage.setItem("perekus.catalog_opened", "true");
+    void api.trackEvent("catalog_opened", { page: "catalog" });
   }, []);
 
-  const lastSearch = useRef<string | null>(null);
-  const resultsCount = offers.isSuccess && !offers.isPlaceholderData ? offers.data.length : null;
   useEffect(() => {
-    if (resultsCount === null || !isValid || !isSettled) return;
-    const key = `${budget}|${sort}`;
-    if (lastSearch.current === key) return;
-    lastSearch.current = key;
-    void api.trackEvent("search_completed", { budget, sort, results_count: resultsCount });
-  }, [resultsCount, isValid, isSettled, budget, sort]);
+    if (search.sid) return;
+    void navigate({ to: ".", search: (prev) => ({ ...prev, sid: window.crypto.randomUUID() }), replace: true });
+  }, [search.sid, navigate]);
 
   const resultsHeading = useRef<HTMLHeadingElement>(null);
   const submit = () => {
@@ -125,33 +168,20 @@ function CatalogPage() {
   // Фильтры живут в адресе страницы и применяются на клиенте поверх выдачи по бюджету.
   const setFilters = useCallback(
     (patch: Partial<CatalogSearch>) => {
+      const searchId = window.crypto.randomUUID();
       void navigate({
         to: ".",
-        search: (prev) => ({ ...prev, ...patch }),
+        search: (prev) => ({ ...prev, ...patch, sid: searchId }),
         replace: true,
         resetScroll: false,
       });
+      return searchId;
     },
     [navigate],
   );
 
   const urlQuery = search.q ?? "";
   const [queryInput, setQueryInput] = useState(urlQuery);
-
-  // Поиск попадает в адрес и в аналитику с задержкой после ввода.
-  useEffect(() => {
-    const next = queryInput.trim();
-    if (next === urlQuery) return;
-    const timer = window.setTimeout(() => {
-      setFilters({ q: next.length > 0 ? next : undefined });
-      void api.trackEvent("filter_applied", {
-        type: "query",
-        value: next,
-        active: next.length > 0,
-      });
-    }, DEBOUNCE_MS);
-    return () => window.clearTimeout(timer);
-  }, [queryInput, urlQuery, setFilters]);
 
   // Поиск в адресе изменился (назад/вперёд, сброс) — поле показывает его.
   useEffect(() => {
@@ -165,7 +195,7 @@ function CatalogPage() {
     offers.data ? splitList(raw).filter((slug) => brandSlugs.includes(slug)) : splitList(raw);
 
   const filters: OfferFilters = {
-    query: queryInput,
+    query: urlQuery,
     categories: splitList(search.cat),
     brands: knownBrands(search.brand),
     hiddenBrands: knownBrands(search.hide),
@@ -173,6 +203,58 @@ function CatalogPage() {
   };
   const activeFilters = countActiveFilters(filters);
   const visibleOffers = filterOffers(offers.data ?? [], filters);
+  const activeFilterDetails = describeActiveFilters(filters);
+  const dataMode = getOffersDataMode(offers.data ?? []);
+
+  // Текст запроса хранится только локально; в URL и событие попадает после паузы 500 мс.
+  useEffect(() => {
+    const next = queryInput.trim();
+    if (next === urlQuery) return;
+    const timer = window.setTimeout(() => {
+      const searchId = setFilters({ q: next.length > 0 ? next : undefined });
+      const nextFilters = { ...filters, query: next };
+      trackFilterApplied({
+        offers: offers.data ?? [],
+        filters: nextFilters,
+        searchId,
+        type: "query",
+        active: next.length > 0,
+      });
+    }, DEBOUNCE_MS);
+    return () => window.clearTimeout(timer);
+  }, [queryInput, urlQuery, setFilters, offers.data, search.cat, search.brand, search.hide, search.soon]);
+
+  const lastSearch = useRef<string | null>(null);
+  const resultsReady = offers.isSuccess && !offers.isPlaceholderData && isValid && isSettled && Boolean(search.sid);
+  useEffect(() => {
+    if (!resultsReady || !search.sid || !offers.data) return;
+    const completedKey = `perekus.search_completed.${search.sid}`;
+    if (lastSearch.current === search.sid || window.sessionStorage.getItem(completedKey) === "true") return;
+    lastSearch.current = search.sid;
+    window.sessionStorage.setItem(completedKey, "true");
+    void api.trackEvent("search_completed", {
+      search_id: search.sid,
+      budget,
+      sort,
+      budget_results_count: offers.data.length,
+      results_count: visibleOffers.length,
+      active_filter_count: activeFilters,
+      active_filters: activeFilterDetails,
+      query_present: Boolean(filters.query.trim()),
+      data_mode: dataMode,
+    });
+  }, [
+    resultsReady,
+    search.sid,
+    offers.data,
+    budget,
+    sort,
+    visibleOffers.length,
+    activeFilters,
+    activeFilterDetails,
+    filters.query,
+    dataMode,
+  ]);
 
   const toggleFilter = (
     key: "cat" | "brand" | "hide",
@@ -181,24 +263,53 @@ function CatalogPage() {
     value: string,
   ) => {
     const next = toggleItem(current, value);
-    setFilters({ [key]: joinList(next) });
-    void api.trackEvent("filter_applied", { type, value, active: next.includes(value) });
+    const searchId = setFilters({ [key]: joinList(next) });
+    const nextFilters: OfferFilters = {
+      ...filters,
+      categories: key === "cat" ? next : filters.categories,
+      brands: key === "brand" ? next : filters.brands,
+      hiddenBrands: key === "hide" ? next : filters.hiddenBrands,
+    };
+    trackFilterApplied({
+      offers: offers.data ?? [],
+      filters: nextFilters,
+      searchId,
+      type,
+      value,
+      active: next.includes(value),
+    });
   };
 
   const toggleSoon = () => {
     const active = !filters.soon;
-    setFilters({ soon: active ? 1 : undefined });
-    void api.trackEvent("filter_applied", { type: "soon", value: "soon", active });
+    const searchId = setFilters({ soon: active ? 1 : undefined });
+    trackFilterApplied({
+      offers: offers.data ?? [],
+      filters: { ...filters, soon: active },
+      searchId,
+      type: "soon",
+      value: "soon",
+      active,
+    });
   };
 
   const resetFilters = () => {
+    if (activeFilters === 0) return;
+    const clearedFilterCount = activeFilters;
     setQueryInput("");
-    setFilters({
+    const searchId = setFilters({
       q: undefined,
       cat: undefined,
       brand: undefined,
       hide: undefined,
       soon: undefined,
+    });
+    void api.trackEvent("filters_cleared", {
+      search_id: searchId,
+      cleared_filter_count: clearedFilterCount,
+      results_count_after: offers.data?.length ?? 0,
+      active_filter_count: 0,
+      data_mode: dataMode,
     });
   };
 

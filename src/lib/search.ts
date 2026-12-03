@@ -9,6 +9,8 @@ export type OfferSource = "catalog" | "favorites";
 export interface CatalogSearch {
   budget?: number | undefined;
   sort?: SortOrder | undefined;
+  /** Идентификатор текущего состояния подборки для связывания аналитических событий. */
+  sid?: string | undefined;
   simulate?: string | undefined;
   /** Поиск по названию и составу. */
   q?: string | undefined;
@@ -66,6 +68,13 @@ function parseSoon(raw: unknown): 1 | undefined {
   return raw === 1 || raw === "1" || raw === true ? 1 : undefined;
 }
 
+function parseSearchId(raw: unknown): string | undefined {
+  if (typeof raw !== "string") return undefined;
+  return /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(raw)
+    ? raw
+    : undefined;
+}
+
 export function parseSimulateSearch(search: Record<string, unknown>): SimulateSearch {
   return { simulate: parseSimulate(search["simulate"]) };
 }
@@ -74,6 +83,7 @@ export function parseCatalogSearch(search: Record<string, unknown>): CatalogSear
   return {
     budget: parseBudget(search["budget"]),
     sort: parseSort(search["sort"]),
+    sid: parseSearchId(search["sid"]),
     simulate: parseSimulate(search["simulate"]),
     q: parseQuery(search["q"]),
     cat: parseList(search["cat"], isCategory),
@@ -89,6 +99,7 @@ export function parseOfferSearch(search: Record<string, unknown>): OfferSearch {
     budget: parseBudget(search["budget"]),
     sort: parseSort(search["sort"]),
     simulate: parseSimulate(search["simulate"]),
+    sid: parseSearchId(search["sid"]),
     from: from === "catalog" || from === "favorites" ? from : undefined,
   };
 }

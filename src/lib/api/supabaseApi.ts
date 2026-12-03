@@ -1,4 +1,5 @@
 import { todayIso } from "../format";
+import { DEFAULT_DATA_MODE } from "../config";
 import { getSupabaseClient, getSupabaseUserId, supabaseError } from "./supabaseClient";
 import { ApiError, type Api, type Brand, type FavoriteItem, type Offer } from "./types";
 
@@ -122,8 +123,8 @@ export const supabaseApi: Api = {
         user_id: userId,
         session_id: getSessionId(),
         name,
-        params,
-        is_test: !import.meta.env.PROD,
+        params: { ...params, data_mode: params.data_mode ?? DEFAULT_DATA_MODE },
+        is_test: import.meta.env.VITE_ANALYTICS_IS_TEST === "true",
       });
     } catch {
       // Analytics must never interrupt the UI.

@@ -62,13 +62,15 @@ function OfferPage() {
       brand_id: loaded.brand.id,
       price: loaded.price,
       source,
+      ...(search.sid ? { search_id: search.sid } : {}),
+      data_mode: loaded.is_demo ? "demo" : "real",
     });
   }, [loaded, source]);
 
   const backLink = (
     <Link
       to="/"
-      search={{ budget: search.budget, sort: search.sort, simulate: search.simulate }}
+      search={{ budget: search.budget, sort: search.sort, simulate: search.simulate, sid: search.sid }}
       onClick={(event) => {
         // Пришли из подборки — возвращаемся по истории: бюджет, сортировка и прокрутка на месте.
         if (search.from !== "catalog" || !router.history.canGoBack()) return;
@@ -100,7 +102,7 @@ function OfferPage() {
           <EmptyState title={copy.offer.notFoundTitle}>
             <Link
               to="/"
-              search={{ budget: search.budget, sort: search.sort, simulate: search.simulate }}
+              search={{ budget: search.budget, sort: search.sort, simulate: search.simulate, sid: search.sid }}
               className={buttonVariants({ variant: "default" })}
             >
               {copy.offer.notFoundLink}
@@ -108,7 +110,7 @@ function OfferPage() {
           </EmptyState>
         </>
       ) : (
-        <OfferDetails offer={offer.data} />
+        <OfferDetails offer={offer.data} searchId={search.sid} />
       )}
     </div>
   );
@@ -134,12 +136,17 @@ function Section({
   );
 }
 
-function OfferDetails({ offer }: { offer: Offer }) {
+function OfferDetails({ offer, searchId }: { offer: Offer; searchId?: string }) {
   const left = daysLeft(offer.valid_to);
   const expired = left !== null && left < 0;
   const channels = offer.channels.map((channel) => copy.channels[channel]).join(", ");
   const trackLink = () => {
-    void api.trackEvent("offer_link_clicked", { offer_id: offer.id, brand_id: offer.brand.id });
+    void api.trackEvent("offer_link_clicked", {
+      offer_id: offer.id,
+      brand_id: offer.brand.id,
+      ...(searchId ? { search_id: searchId } : {}),
+      data_mode: offer.is_demo ? "demo" : "real",
+    });
   };
 
   return (
@@ -202,7 +209,7 @@ function OfferDetails({ offer }: { offer: Offer }) {
 
       <div className="flex flex-col gap-3 border-t-[2.5px] border-ink pt-6">
         <div className="flex flex-wrap gap-3">
-          <FavoriteButton offer={offer} size="default" />
+          <FavoriteButton offer={offer} searchId={searchId} size="default" />
           {!expired ? (
             <a
               href={offer.source_url}

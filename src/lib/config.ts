@@ -1,3 +1,5 @@
+import type { Offer } from "./api";
+
 /** Город, для которого собраны акции. Меняется только здесь. */
 export const CITY_LABEL: string = "Москва";
 /** Заглушка: пока город не выбран, строка с городом в подвале не показывается. */
@@ -5,6 +7,20 @@ export const CITY_PLACEHOLDER = "[ГОРОД]";
 
 export function isCityKnown(label: string): boolean {
   return label.trim() !== "" && label.trim() !== CITY_PLACEHOLDER;
+}
+
+export type AnalyticsDataMode = "demo" | "real" | "mixed";
+
+/** По умолчанию каталог учебный; переключение на реальные предложения задаётся явно. */
+export const DEFAULT_DATA_MODE: AnalyticsDataMode =
+  import.meta.env.VITE_CATALOG_MODE === "real" ? "real" : "demo";
+
+export function getOffersDataMode(offers: readonly Pick<Offer, "is_demo">[]): AnalyticsDataMode {
+  if (offers.length === 0) return DEFAULT_DATA_MODE;
+  const hasDemo = offers.some((offer) => offer.is_demo);
+  const hasReal = offers.some((offer) => !offer.is_demo);
+  if (hasDemo && hasReal) return "mixed";
+  return hasDemo ? "demo" : "real";
 }
 
 export const DEFAULT_BUDGET = 300;

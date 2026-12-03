@@ -25,7 +25,7 @@ interface OfferCardProps {
 }
 
 export function OfferCard({ offer, index, from, back, hideDemoBadge = false }: OfferCardProps) {
-  const { simulate } = useSearch({ strict: false });
+  const { simulate, sid } = useSearch({ strict: false });
   const expired = isExpired(offer.valid_to);
   // Справа сверху стоит наклейка: текст рядом с ней получает отступ.
   const hasSticker = Boolean(offer.emoji);
@@ -70,7 +70,7 @@ export function OfferCard({ offer, index, from, back, hideDemoBadge = false }: O
         <Link
           to="/offer/$id"
           params={{ id: offer.id }}
-          search={{ from, budget: back?.budget, sort: back?.sort, simulate }}
+          search={{ from, budget: back?.budget, sort: back?.sort, simulate, sid }}
           className="underline-offset-4 after:absolute after:inset-0 after:z-[1] after:rounded-[18px] after:content-[''] hover:underline"
         >
           {offer.title}
@@ -89,13 +89,14 @@ export function OfferCard({ offer, index, from, back, hideDemoBadge = false }: O
       <div className="relative z-10 flex flex-wrap gap-2 pt-1">
         <FavoriteButton
           offer={offer}
+          searchId={sid}
           mode={from === "favorites" ? "remove" : "toggle"}
           className="flex-1"
         />
         <Link
           to="/offer/$id"
           params={{ id: offer.id }}
-          search={{ from, budget: back?.budget, sort: back?.sort, simulate }}
+          search={{ from, budget: back?.budget, sort: back?.sort, simulate, sid }}
           aria-label={copy.card.moreAria(offer.title)}
           className={cn(buttonVariants({ variant: "outline", size: "sm" }), "flex-1")}
         >

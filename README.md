@@ -66,7 +66,7 @@ types.ts:
   interface Offer { id: string; brand: Brand; title: string; price: number (целые ₽); old_price: number | null; composition: string[]; conditions: string; restrictions: string | null; city: string | null; channels: Channel[]; valid_from: string | null (ISO date); valid_to: string | null (null = бессрочно); source_url: string; checked_at: string (ISO date); is_demo: boolean }
   interface FavoriteItem { offer: Offer; saved_at: string }
   type SortOrder = 'price_asc' | 'price_desc'
-  type EventName = 'catalog_opened' | 'search_completed' | 'offer_viewed' | 'favorite_saved' | 'favorite_removed' | 'favorite_save_failed' | 'offer_link_clicked'
+  type EventName = 'catalog_opened' | 'search_completed' | 'filter_applied' | 'filters_cleared' | 'offer_viewed' | 'favorite_saved' | 'favorite_removed' | 'favorite_save_failed' | 'offer_link_clicked'
   class ApiError extends Error { code: 'network' | 'forbidden' | 'not_found' | 'unknown' }
   interface Api {
     listOffers(p: { maxPrice: number; sort: SortOrder }): Promise<Offer[]>   // только действующие (valid_to не в прошлом)
@@ -83,13 +83,7 @@ Mock-данные: 12 ВЫДУМАННЫХ учебных записей, is_dem
 `supabaseApi.ts` реализует тот же контракт через Supabase. `listOffers` применяет бюджет, сортировку и границы срока действия. Фронтенд применяет остальные фильтры поверх загруженных результатов. Карточку и сохранённую акцию можно открыть после окончания срока. В ответах есть `categories`, `emoji` и вложенная сеть.
 
 # 7. События аналитики (через api.trackEvent, без блокировки UI)
-- catalog_opened — один раз при открытии каталога.
-- search_completed {budget, results_count} — после успешной загрузки подборки по валидному бюджету (не на каждый символ; не повторять подряд для той же пары budget + sort).
-- offer_viewed {offer_id, brand_id, price, source: 'catalog' | 'favorites' | 'direct'} — при открытии карточки.
-- favorite_saved {offer_id, brand_id, price} — ТОЛЬКО после подтверждённого ответа API.
-- favorite_removed {offer_id}.
-- favorite_save_failed {offer_id, error_code}.
-- offer_link_clicked {offer_id, brand_id}.
+События и обязательные параметры описаны в [`docs/analytics/analytics_spec.md`](docs/analytics/analytics_spec.md); запросы для отчётов — в [`docs/analytics/analytics_queries.sql`](docs/analytics/analytics_queries.sql). Результат поиска включает число карточек после фильтров и отдельно число до фильтров. Текст поиска не сохраняется. Сохранение отмечается только после подтверждения API.
 
 # 8. Качество кода
 Структура: `src/routes` — маршруты, `src/components` — интерфейс, `src/hooks` — запросы TanStack Query, `src/lib/api` — общий контракт и адаптеры данных, `src/lib/format.ts` — форматирование, `src/lib/copy.ts` — тексты, `backend/supabase` — SQL отдельного проекта Supabase.
@@ -124,7 +118,7 @@ bun dev
 2. В Supabase Dashboard открой **Authentication → Sign In / Providers** и включи **Allow anonymous sign-ins**. Браузер сохраняет анонимную сессию, чтобы восстановить избранное при перезагрузке.
 3. Скопируй `.env.example` в `.env.local`, укажи URL проекта и публичный ключ `publishable` или `anon`, затем перезапусти `bun dev`. Все переменные `VITE_*` публичны в клиентской сборке. Пароль БД, `service_role` и ключи `sb_secret_…` хранятся вне репозитория.
 
-События из сборок для разработки записываются с `is_test = true`. Команда читает события через панель Supabase. Для проверки доступа используй два независимых профиля браузера. Повторное добавление должно оставить одну запись, чужое избранное должно быть недоступно, попытки редактирования каталога с клиента должны отклоняться.
+`VITE_CATALOG_MODE` задаёт учебный или реальный каталог и записывается в `data_mode`. `VITE_ANALYTICS_IS_TEST` задаёт внутренний тестовый трафик независимо от режима сборки: включай его только для тестовых сессий. События включают UUID `session_id`. Команда читает события через панель Supabase. Для проверки доступа используй два независимых профиля браузера. Повторное добавление должно оставить одну запись, чужое избранное должно быть недоступно, попытки редактирования каталога с клиента должны отклоняться.
 
 ## Ветки и публикация
 

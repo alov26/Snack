@@ -40,7 +40,8 @@ opens as (
   group by user_id, session_id, data_mode
 ),
 journeys as (
-  select o.user_id, o.session_id, o.data_mode, o.opened_at, s.search_at, v.view_at, f.favorite_at, c.click_at
+  select o.user_id, o.session_id, o.data_mode, o.opened_at, s.search_at, v.view_at,
+    f.favorite_at, fv.favorite_after_view_at, c.click_at
   from opens o
   left join lateral (
     select min(x.created_at) as search_at
@@ -61,6 +62,19 @@ journeys as (
     where x.user_id = o.user_id and x.session_id = o.session_id and x.data_mode = o.data_mode
       and x.name = 'favorite_saved' and s.search_at is not null and x.created_at > s.search_at
   ) f on true
+  left join lateral (
+    select min(saved.created_at) as favorite_after_view_at
+    from e saved
+    where saved.user_id = o.user_id and saved.session_id = o.session_id and saved.data_mode = o.data_mode
+      and saved.name = 'favorite_saved' and v.view_at is not null and saved.created_at > v.view_at
+      and exists (
+        select 1 from e viewed
+        where viewed.user_id = saved.user_id and viewed.session_id = saved.session_id
+          and viewed.data_mode = saved.data_mode and viewed.name = 'offer_viewed'
+          and viewed.params->>'offer_id' = saved.params->>'offer_id'
+          and viewed.created_at > s.search_at and viewed.created_at < saved.created_at
+      )
+  ) fv on true
   left join lateral (
     select min(x.created_at) as click_at
     from e x
@@ -84,6 +98,7 @@ counts as (
     count(distinct user_id) filter (where search_at is not null) as reached_results,
     count(distinct user_id) filter (where view_at is not null) as viewed_offer,
     count(distinct user_id) filter (where favorite_at is not null) as saved_offer,
+    count(distinct user_id) filter (where favorite_after_view_at is not null) as saved_after_view,
     count(distinct user_id) filter (where click_at is not null) as clicked_source
   from journeys
   group by data_mode
@@ -93,10 +108,13 @@ union all select data_mode, 'non_empty_search_users', reached_results::numeric f
 union all select data_mode, 'conversion_to_non_empty_results', reached_results::numeric / nullif(visitors, 0) from counts
 union all select data_mode, 'offer_view_users', viewed_offer::numeric from counts
 union all select data_mode, 'conversion_results_to_view', viewed_offer::numeric / nullif(reached_results, 0) from counts
-union all select data_mode, 'favorite_saved_users', saved_offer::numeric from counts
-union all select data_mode, 'conversion_results_to_favorite', saved_offer::numeric / nullif(reached_results, 0) from counts
+union all select data_mode, 'favorite_saved_after_results_users', saved_offer::numeric from counts
+union all select data_mode, 'conversion_results_to_favorite_diagnostic', saved_offer::numeric / nullif(reached_results, 0) from counts
+union all select data_mode, 'favorite_saved_after_view_users', saved_after_view::numeric from counts
+union all select data_mode, 'conversion_view_to_favorite', saved_after_view::numeric / nullif(viewed_offer, 0) from counts
 union all select data_mode, 'source_click_users', clicked_source::numeric from counts
-union all select data_mode, 'conversion_view_to_source_click', clicked_source::numeric / nullif(viewed_offer, 0) from counts
+union all select data_mode, 'conversion_source_click', clicked_source::numeric / nullif(visitors, 0) from counts
+union all select data_mode, 'conversion_view_to_source_click_diagnostic', clicked_source::numeric / nullif(viewed_offer, 0) from counts
 order by data_mode, metric;
 
 -- 4) Медианное время от открытия каталога до первого выбора в той же сессии.

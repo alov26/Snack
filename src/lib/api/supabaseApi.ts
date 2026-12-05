@@ -10,6 +10,7 @@ const OFFER_COLUMNS = `
 `;
 const PAGE_SIZE = 500;
 const SESSION_ID_KEY = "perekus.supabase.session_id";
+let eventWriteQueue: Promise<void> = Promise.resolve();
 
 type OfferRow = Omit<Offer, "brand"> & { brand: Omit<Brand, "color"> & { color: string | null } };
 type FavoriteRow = { offer: OfferRow; saved_at: string };
@@ -116,18 +117,23 @@ export const supabaseApi: Api = {
   },
 
   async trackEvent(name, params = {}) {
-    try {
-      const client = getSupabaseClient();
-      const userId = await getSupabaseUserId();
-      await client.from("events").insert({
-        user_id: userId,
-        session_id: getSessionId(),
-        name,
-        params: { ...params, data_mode: params.data_mode ?? DEFAULT_DATA_MODE },
-        is_test: import.meta.env.VITE_ANALYTICS_IS_TEST === "true",
-      });
-    } catch {
-      // Analytics must never interrupt the UI.
-    }
+    const writeEvent = async () => {
+      try {
+        const client = getSupabaseClient();
+        const userId = await getSupabaseUserId();
+        await client.from("events").insert({
+          user_id: userId,
+          session_id: getSessionId(),
+          name,
+          params: { ...params, data_mode: params.data_mode ?? DEFAULT_DATA_MODE },
+          is_test: import.meta.env.VITE_ANALYTICS_IS_TEST === "true",
+        });
+      } catch {
+        // Analytics must never interrupt the UI.
+      }
+    };
+
+    eventWriteQueue = eventWriteQueue.then(writeEvent, writeEvent);
+    await eventWriteQueue;
   },
 };

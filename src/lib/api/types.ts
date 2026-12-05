@@ -53,6 +53,71 @@ export type EventName =
   | "filter_applied"
   | "filters_cleared";
 
+export type CatalogDataMode = "demo" | "real" | "mixed";
+export type AnalyticsFilter = { type: string; value?: string; active?: boolean };
+
+/** Параметры событий каталога. Адаптеры всегда добавляют data_mode перед записью. */
+export type EventParams = {
+  catalog_opened: { page: "catalog"; data_mode?: CatalogDataMode };
+  search_completed: {
+    search_id: string;
+    budget: number;
+    sort: SortOrder;
+    budget_results_count: number;
+    results_count: number;
+    active_filter_count: number;
+    active_filters: AnalyticsFilter[];
+    query_present: boolean;
+    data_mode?: CatalogDataMode;
+  };
+  filter_applied: {
+    type: "category" | "brand" | "hide_brand" | "soon" | "query";
+    value?: string;
+    active: boolean;
+    query_present?: boolean;
+    search_id: string;
+    results_count_after: number;
+    active_filter_count: number;
+    active_filters: AnalyticsFilter[];
+    data_mode?: CatalogDataMode;
+  };
+  filters_cleared: {
+    search_id: string;
+    cleared_filter_count: number;
+    results_count_after: number;
+    active_filter_count: 0;
+    data_mode?: CatalogDataMode;
+  };
+  offer_viewed: {
+    offer_id: string;
+    brand_id: string;
+    price: number;
+    source: string;
+    search_id?: string;
+    data_mode?: CatalogDataMode;
+  };
+  favorite_saved: {
+    offer_id: string;
+    brand_id: string;
+    price: number;
+    search_id?: string;
+    data_mode?: CatalogDataMode;
+  };
+  favorite_removed: { offer_id: string; search_id?: string; data_mode?: CatalogDataMode };
+  favorite_save_failed: {
+    offer_id: string;
+    error_code: string;
+    search_id?: string;
+    data_mode?: CatalogDataMode;
+  };
+  offer_link_clicked: {
+    offer_id: string;
+    brand_id: string;
+    search_id?: string;
+    data_mode?: CatalogDataMode;
+  };
+};
+
 export type ApiErrorCode = "network" | "forbidden" | "not_found" | "unknown";
 
 export class ApiError extends Error {
@@ -75,5 +140,5 @@ export interface Api {
   addFavorite(offerId: string): Promise<void>;
   removeFavorite(offerId: string): Promise<void>;
   /** Не бросает ошибок и не блокирует интерфейс. */
-  trackEvent(name: EventName, params?: Record<string, unknown>): Promise<void>;
+  trackEvent<Name extends EventName>(name: Name, params: EventParams[Name]): Promise<void>;
 }

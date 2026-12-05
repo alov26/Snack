@@ -1,11 +1,19 @@
 import { todayIso } from "../format";
 import { getMockOffers } from "./mockData";
-import { ApiError, type Api, type EventName, type FavoriteItem, type Offer } from "./types";
+import {
+  ApiError,
+  type Api,
+  type CatalogDataMode,
+  type EventName,
+  type FavoriteItem,
+  type Offer,
+} from "./types";
 
 const KEYS = {
   favorites: "perekus.favorites",
   events: "perekus.events",
   anonId: "perekus.anon_id",
+  sessionId: "perekus.session_id",
 } as const;
 
 const MAX_STORED_EVENTS = 500;
@@ -19,11 +27,11 @@ interface StoredFavorite {
 }
 
 interface StoredEvent {
-  event_id: string;
-  anon_id: string;
+  id: string;
+  user_id: string;
   session_id: string;
   name: EventName;
-  params: Record<string, unknown>;
+  params: Record<string, unknown> & { data_mode: CatalogDataMode };
   created_at: string;
   is_test: true;
 }
@@ -98,7 +106,7 @@ function uuid(): string {
   });
 }
 
-/** Анонимный идентификатор: он же пользователь и сессия. */
+/** Анонимный ID сохраняется между посещениями и не заменяет ID сессии. */
 function getAnonId(): string {
   const store = storage();
   const existing = store.getItem(KEYS.anonId);
@@ -106,6 +114,21 @@ function getAnonId(): string {
   const created = uuid();
   store.setItem(KEYS.anonId, created);
   return created;
+}
+
+/** Сессия совпадает по смыслу с Supabase: одна вкладка до её закрытия. */
+function getSessionId(): string {
+  if (typeof window === "undefined") throw new ApiError("unknown", "Storage is unavailable");
+  try {
+    const store = window.sessionStorage;
+    const existing = store.getItem(KEYS.sessionId);
+    if (existing) return existing;
+    const created = uuid();
+    store.setItem(KEYS.sessionId, created);
+    return created;
+  } catch {
+    throw new ApiError("unknown", "Session storage is unavailable");
+  }
 }
 
 function isActive(offer: Offer): boolean {
@@ -153,15 +176,15 @@ export const mockApi: Api = {
     writeFavorites(readFavorites().filter((item) => item.offer_id !== offerId));
   },
 
-  async trackEvent(name, params = {}) {
+  async trackEvent(name, params) {
     try {
       const anonId = getAnonId();
       const event: StoredEvent = {
-        event_id: uuid(),
-        anon_id: anonId,
-        session_id: anonId,
+        id: uuid(),
+        user_id: anonId,
+        session_id: getSessionId(),
         name,
-        params: { ...params, data_mode: params["data_mode"] ?? "demo" },
+        params: { ...params, data_mode: params.data_mode ?? "demo" },
         created_at: new Date().toISOString(),
         is_test: true,
       };

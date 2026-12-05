@@ -28,10 +28,13 @@ export { ApiError } from "./types";
 export type {
   Api,
   ApiErrorCode,
+  AnalyticsFilter,
   Brand,
+  CatalogDataMode,
   Category,
   Channel,
   EventName,
+  EventParams,
   FavoriteItem,
   Offer,
   SortOrder,

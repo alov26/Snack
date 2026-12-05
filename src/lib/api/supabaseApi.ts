@@ -116,7 +116,7 @@ export const supabaseApi: Api = {
     if (error) throw supabaseError(error, status);
   },
 
-  async trackEvent(name, params = {}) {
+  async trackEvent(name, params) {
     const writeEvent = async () => {
       try {
         const client = getSupabaseClient();

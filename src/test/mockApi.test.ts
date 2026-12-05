@@ -7,6 +7,7 @@ import { isExpired } from "@/lib/format";
 describe("mockApi", () => {
   beforeEach(() => {
     window.localStorage.clear();
+    window.sessionStorage.clear();
   });
 
   it("has 12 demo offers priced 99–650 ₽ from made-up chains", () => {
@@ -55,10 +56,36 @@ describe("mockApi", () => {
   }, 15_000);
 
   it("records events with test markers and never throws", async () => {
-    await expect(mockApi.trackEvent("catalog_opened")).resolves.toBeUndefined();
+    await expect(mockApi.trackEvent("catalog_opened", { page: "catalog" })).resolves.toBeUndefined();
     const raw = window.localStorage.getItem("perekus.events");
     const events: unknown = JSON.parse(raw ?? "[]");
-    expect(events).toMatchObject([{ name: "catalog_opened", is_test: true, params: {} }]);
+    expect(events).toMatchObject([
+      {
+        name: "catalog_opened",
+        is_test: true,
+        params: { page: "catalog", data_mode: "demo" },
+      },
+    ]);
     expect(window.localStorage.getItem("perekus.anon_id")).toBeTruthy();
+    expect(window.sessionStorage.getItem("perekus.session_id")).toMatch(
+      /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i,
+    );
+  });
+
+  it("keeps user identity separate from a tab session and reuses the same session in that tab", async () => {
+    await mockApi.trackEvent("catalog_opened", { page: "catalog" });
+    await mockApi.trackEvent("catalog_opened", { page: "catalog" });
+
+    const raw = window.localStorage.getItem("perekus.events");
+    const events = JSON.parse(raw ?? "[]") as Array<{
+      user_id: string;
+      session_id: string;
+      id: string;
+    }>;
+    expect(events).toHaveLength(2);
+    expect(events[0]?.user_id).toBe(events[1]?.user_id);
+    expect(events[0]?.session_id).toBe(events[1]?.session_id);
+    expect(events[0]?.session_id).not.toBe(events[0]?.user_id);
+    expect(events[0]?.id).not.toBe(events[1]?.id);
   });
 });

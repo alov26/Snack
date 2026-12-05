@@ -9,7 +9,7 @@ import { SortToggle } from "@/components/SortToggle";
 import { EmptyState, ErrorState } from "@/components/States";
 import { Button } from "@/components/ui/button";
 import { useOffers } from "@/hooks/useOffers";
-import { api, type Offer, type SortOrder } from "@/lib/api";
+import { api, type AnalyticsFilter, type Offer, type SortOrder } from "@/lib/api";
 import { validateBudget } from "@/lib/budget";
 import { DEBOUNCE_MS, DEFAULT_BUDGET, MAX_BUDGET, getOffersDataMode } from "@/lib/config";
 import { copy } from "@/lib/copy";
@@ -26,8 +26,6 @@ import {
 } from "@/lib/filters";
 import { DEFAULT_SORT, parseCatalogSearch, type CatalogSearch } from "@/lib/search";
 import { cn } from "@/lib/utils";
-
-type AnalyticsFilter = { type: string; value?: string; active?: boolean };
 
 function describeActiveFilters(filters: OfferFilters): AnalyticsFilter[] {
   return [

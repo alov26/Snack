@@ -93,7 +93,6 @@ begin
       where x.user_id = o.user_id and x.session_id = o.session_id
         and x.data_mode = o.data_mode and x.name = 'favorite_saved'
         and s.searched_at is not null and x.created_at > s.searched_at
-        and (x.params->>'search_id' is null or x.params->>'search_id' = s.search_id)
       order by x.created_at
       limit 1
     ) f on true

@@ -71,25 +71,22 @@ journeys as (
         where viewed.user_id = x.user_id and viewed.session_id = x.session_id and viewed.data_mode = o.data_mode
           and viewed.name = 'offer_viewed'
           and viewed.params->>'offer_id' = x.params->>'offer_id'
+          and viewed.created_at > s.search_at
           and viewed.created_at < x.created_at
       )
   ) c on true
 ),
-user_steps as (
-  select user_id, data_mode,
-    bool_or(search_at is not null) as reached_results,
-    bool_or(view_at is not null) as viewed_offer,
-    bool_or(favorite_at is not null) as saved_offer,
-    bool_or(click_at is not null) as clicked_source
-  from journeys group by user_id, data_mode
-),
 counts as (
-  select data_mode, count(*) as visitors,
-    count(*) filter (where reached_results) as reached_results,
-    count(*) filter (where viewed_offer) as viewed_offer,
-    count(*) filter (where saved_offer) as saved_offer,
-    count(*) filter (where clicked_source) as clicked_source
-  from user_steps group by data_mode
+  -- Each row in journeys is one user/session/mode after ordered stages.
+  -- Aggregate users only after establishing the complete sequence per session.
+  select data_mode,
+    count(distinct user_id) as visitors,
+    count(distinct user_id) filter (where search_at is not null) as reached_results,
+    count(distinct user_id) filter (where view_at is not null) as viewed_offer,
+    count(distinct user_id) filter (where favorite_at is not null) as saved_offer,
+    count(distinct user_id) filter (where click_at is not null) as clicked_source
+  from journeys
+  group by data_mode
 )
 select data_mode, 'unique_visitors' as metric, visitors::numeric as value from counts
 union all select data_mode, 'non_empty_search_users', reached_results::numeric from counts

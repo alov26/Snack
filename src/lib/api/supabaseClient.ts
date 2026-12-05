@@ -10,9 +10,9 @@ let pendingUserId: Promise<string> | undefined;
 
 export function getSupabaseClient(): SupabaseClient {
   if (client) return client;
-  const url = import.meta.env.VITE_SUPABASE_URL;
-  const key = import.meta.env.VITE_SUPABASE_ANON_KEY;
-  if (typeof window === "undefined" || !url || !key) throw new ApiError("unknown");
+  const url = import.meta.env.VITE_SUPABASE_URL || "https://bxtqwlkmjxalsiuusgdq.supabase.co";
+  const key = import.meta.env.VITE_SUPABASE_ANON_KEY || "sb_publishable_ISfwahotOclu7iLtx7XdIA_YmQqzMhc";
+  if (typeof window === "undefined") throw new ApiError("unknown");
 
   try {
     client = createClient(url, key, { auth: { detectSessionInUrl: false } });

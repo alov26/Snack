@@ -5,9 +5,9 @@ let analyticsClient: ReturnType<typeof createClient> | undefined;
 export function getAnalyticsClient() {
   if (analyticsClient) return analyticsClient;
 
-  const url = import.meta.env.VITE_SUPABASE_URL;
-  const key = import.meta.env.VITE_SUPABASE_ANON_KEY;
-  if (!url || !key) throw new Error("Не настроено подключение к аналитике.");
+  // These are public client settings. RLS and the server allowlist protect data access.
+  const url = import.meta.env.VITE_SUPABASE_URL || "https://bxtqwlkmjxalsiuusgdq.supabase.co";
+  const key = import.meta.env.VITE_SUPABASE_ANON_KEY || "sb_publishable_ISfwahotOclu7iLtx7XdIA_YmQqzMhc";
 
   analyticsClient = createClient(url, key, {
     auth: {

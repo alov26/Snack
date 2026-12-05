@@ -156,3 +156,20 @@ where name = 'filter_applied'
   and created_at >= now() - interval '7 days' and is_test = false
 group by 1, 2, 3
 order by sessions_activated desc, activation_events desc;
+
+-- 7) Полнота обязательных параметров по всем данным, включая учебный трафик.
+-- Так не скрываются старые тестовые события без data_mode.
+select is_test,
+  count(*) as total_events,
+  count(*) filter (where not (params ? 'data_mode')) as missing_data_mode,
+  count(*) filter (where name = 'search_completed') as searches,
+  count(*) filter (where name = 'search_completed' and not (params ? 'search_id')) as search_missing_search_id,
+  count(*) filter (where name = 'search_completed' and not (params ? 'budget_results_count')) as search_missing_budget_results_count,
+  count(*) filter (where name = 'search_completed' and not (params ? 'active_filter_count')) as search_missing_active_filter_count,
+  count(*) filter (where name = 'filter_applied' and not (params ? 'results_count_after')) as filter_missing_results_count_after,
+  count(*) filter (where name = 'favorite_saved' and not (params ? 'offer_id')) as favorite_missing_offer_id,
+  count(*) - count(distinct id) as duplicate_event_ids
+from public.events
+where created_at >= now() - interval '7 days'
+group by is_test
+order by is_test;

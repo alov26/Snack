@@ -1,0 +1,2 @@
+session_alias,is_test,data_mode,event_sequence,opened_at_utc,visible_results_count,active_filters,choice_at_utc,manual_time_seconds,sql_funnel_stage,sql_time_seconds,match,notes
+553cba57,true,unknown,catalog_opened,2026-11-30 18:17:13+00,N/A,none,N/A,N/A,catalog_opened only,N/A,partial,Only one event exists in the session; insufficient to verify 5-10 complete journeys or conversion metrics.

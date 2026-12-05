@@ -10,12 +10,18 @@
 
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
+import { Route as AnalyticsRouteImport } from './routes/analytics'
 import { Route as FavoritesRouteImport } from './routes/favorites'
 import { Route as OfferIdRouteImport } from './routes/offer.$id'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
   path: '/',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const AnalyticsRoute = AnalyticsRouteImport.update({
+  id: '/analytics',
+  path: '/analytics',
   getParentRoute: () => rootRouteImport,
 } as any)
 const FavoritesRoute = FavoritesRouteImport.update({
@@ -31,30 +37,34 @@ const OfferIdRoute = OfferIdRouteImport.update({
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
+  '/analytics': typeof AnalyticsRoute
   '/favorites': typeof FavoritesRoute
   '/offer/$id': typeof OfferIdRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
+  '/analytics': typeof AnalyticsRoute
   '/favorites': typeof FavoritesRoute
   '/offer/$id': typeof OfferIdRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
+  '/analytics': typeof AnalyticsRoute
   '/favorites': typeof FavoritesRoute
   '/offer/$id': typeof OfferIdRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
-  fullPaths: '/' | '/favorites' | '/offer/$id'
+  fullPaths: '/' | '/analytics' | '/favorites' | '/offer/$id'
   fileRoutesByTo: FileRoutesByTo
-  to: '/' | '/favorites' | '/offer/$id'
-  id: '__root__' | '/' | '/favorites' | '/offer/$id'
+  to: '/' | '/analytics' | '/favorites' | '/offer/$id'
+  id: '__root__' | '/' | '/analytics' | '/favorites' | '/offer/$id'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
+  AnalyticsRoute: typeof AnalyticsRoute
   FavoritesRoute: typeof FavoritesRoute
   OfferIdRoute: typeof OfferIdRoute
 }
@@ -66,6 +76,13 @@ declare module '@tanstack/react-router' {
       path: '/'
       fullPath: '/'
       preLoaderRoute: typeof IndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/analytics': {
+      id: '/analytics'
+      path: '/analytics'
+      fullPath: '/analytics'
+      preLoaderRoute: typeof AnalyticsRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/favorites': {
@@ -87,6 +104,7 @@ declare module '@tanstack/react-router' {
 
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
+  AnalyticsRoute: AnalyticsRoute,
   FavoritesRoute: FavoritesRoute,
   OfferIdRoute: OfferIdRoute,
 }

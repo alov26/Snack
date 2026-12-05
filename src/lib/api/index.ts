@@ -1,6 +1,7 @@
 import { mockApi } from "./mockApi";
 import { supabaseApi } from "./supabaseApi";
 import type { Api } from "./types";
+import { analyticsApi } from "./analyticsApi";
 
 /**
  * Единственная точка входа в данные. Компоненты и хуки импортируют только `api` отсюда.
@@ -10,7 +11,18 @@ import type { Api } from "./types";
 const apiMode = import.meta.env.VITE_API_MODE;
 const useMockApi = import.meta.env.DEV && apiMode !== "supabase";
 
-export const api: Api = useMockApi ? mockApi : supabaseApi;
+export const api: Api & typeof analyticsApi = {
+  ...(useMockApi ? mockApi : supabaseApi),
+  ...analyticsApi,
+};
+
+export type {
+  AnalyticsPeriod,
+  AnalyticsDataMode,
+  AnalyticsOptions,
+  AnalyticsUser,
+  DashboardData,
+} from "./analyticsApi";
 
 export { ApiError } from "./types";
 export type {

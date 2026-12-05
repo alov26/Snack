@@ -60,7 +60,7 @@ Deno.serve(async (req: Request) => {
     ? String(input.data_mode)
     : "all";
 
-  const { data, error } = await context.supabaseAdmin.rpc("analytics_dashboard_summary", {
+  const { data, error } = await context.supabaseAdmin.rpc("analytics_dashboard_summary_aligned", {
     p_days: periodDays,
     p_include_test: includeTest,
     p_data_mode: dataMode,

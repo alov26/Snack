@@ -8,6 +8,20 @@ const fullDateFormatter = new Intl.DateTimeFormat("ru-RU", {
 
 const DAY_MS = 86_400_000;
 
+const analyticsPercentFormatter = new Intl.NumberFormat("ru-RU", {
+  style: "percent",
+  maximumFractionDigits: 1,
+});
+
+/** Formats the server ratio unchanged; never derives a conversion from counts. */
+export function formatAnalyticsPercent(value: number | null | undefined): string {
+  return value == null ? "нет данных" : analyticsPercentFormatter.format(value);
+}
+
+export function formatNumber(value: number): string {
+  return priceFormatter.format(value);
+}
+
 /** 1200 -> «1 200 ₽» */
 export function formatPrice(value: number): string {
   return `${priceFormatter.format(value)}\u00A0₽`;

@@ -136,7 +136,7 @@ function Section({
   );
 }
 
-function OfferDetails({ offer, searchId }: { offer: Offer; searchId?: string }) {
+function OfferDetails({ offer, searchId }: { offer: Offer; searchId?: string | undefined }) {
   const left = daysLeft(offer.valid_to);
   const expired = left !== null && left < 0;
   const channels = offer.channels.map((channel) => copy.channels[channel]).join(", ");

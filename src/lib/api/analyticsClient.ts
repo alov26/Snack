@@ -7,7 +7,8 @@ export function getAnalyticsClient() {
 
   // These are public client settings. RLS and the server allowlist protect data access.
   const url = import.meta.env.VITE_SUPABASE_URL || "https://bxtqwlkmjxalsiuusgdq.supabase.co";
-  const key = import.meta.env.VITE_SUPABASE_ANON_KEY || "sb_publishable_ISfwahotOclu7iLtx7XdIA_YmQqzMhc";
+  const key =
+    import.meta.env.VITE_SUPABASE_ANON_KEY || "sb_publishable_ISfwahotOclu7iLtx7XdIA_YmQqzMhc";
 
   analyticsClient = createClient(url, key, {
     auth: {

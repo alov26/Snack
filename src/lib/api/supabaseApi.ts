@@ -125,7 +125,7 @@ export const supabaseApi: Api = {
           user_id: userId,
           session_id: getSessionId(),
           name,
-          params: { ...params, data_mode: params.data_mode ?? DEFAULT_DATA_MODE },
+          params: { ...params, data_mode: params["data_mode"] ?? DEFAULT_DATA_MODE },
           is_test: import.meta.env.VITE_ANALYTICS_IS_TEST === "true",
         });
       } catch {

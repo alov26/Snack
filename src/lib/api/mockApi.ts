@@ -1,3 +1,4 @@
+import { MAX_BUDGET } from "../config";
 import { todayIso } from "../format";
 import { getMockOffers } from "./mockData";
 import {
@@ -143,6 +144,11 @@ export const mockApi: Api = {
     return getMockOffers()
       .filter((offer) => isActive(offer) && offer.price <= maxPrice)
       .sort((a, b) => (a.price - b.price) * direction);
+  },
+
+  async findCheapestOfferPrice() {
+    const offers = await mockApi.listOffers({ maxPrice: MAX_BUDGET, sort: "price_asc" });
+    return offers[0]?.price ?? null;
   },
 
   async getOffer(id) {

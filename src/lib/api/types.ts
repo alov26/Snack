@@ -164,7 +164,11 @@ export class ApiError extends Error {
 
 export interface Api {
   /** Только действующие предложения (valid_to не в прошлом). */
-  listOffers(p: { maxPrice: number; sort: SortOrder }): Promise<Offer[]>;
+  listOffers(p: { maxPrice: number; sort: SortOrder }, signal?: AbortSignal): Promise<Offer[]>;
+  findCheapestOfferPrice(
+    menuPeriod: VkusnoMenuPeriod,
+    signal?: AbortSignal,
+  ): Promise<number | null>;
   /** null, если такой акции нет. */
   getOffer(
     id: string,

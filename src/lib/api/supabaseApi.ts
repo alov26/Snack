@@ -1,10 +1,17 @@
 import { getMenuOfferFamily, groupOffers, readOfferAddress, resolveOfferEmoji } from "../catalog";
-import { DEFAULT_DATA_MODE } from "../config";
+import { DEFAULT_DATA_MODE, MAX_BUDGET } from "../config";
 import { todayIso } from "../format";
 import { findMetroStation, getStationOfferDistances } from "../metro";
 import { isOfferInVkusnoMenu } from "../vkusnoMenu";
 import { getSupabaseClient, getSupabaseUserId, supabaseError } from "./supabaseClient";
-import { ApiError, type Api, type Brand, type FavoriteItem, type Offer } from "./types";
+import {
+  ApiError,
+  type Api,
+  type Brand,
+  type FavoriteItem,
+  type Offer,
+  type SortOrder,
+} from "./types";
 
 const OFFER_COLUMNS = `
   id, title, price, old_price, composition, conditions, restrictions, city, channels,
@@ -12,6 +19,9 @@ const OFFER_COLUMNS = `
   brand:brands!inner(id, name, logo_url, official_url, color)
 `;
 const PAGE_SIZE = 500;
+const CATALOG_PAGE_SIZE = 1000;
+const CATALOG_PAGE_CONCURRENCY = 6;
+const CHEAPEST_PAGE_SIZE = 100;
 const SESSION_ID_KEY = "perekus.supabase.session_id";
 let eventWriteQueue: Promise<void> = Promise.resolve();
 
@@ -19,6 +29,12 @@ type OfferRow = Omit<Offer, "brand" | "addresses" | "relatedOfferIds" | "menuVar
   brand: Omit<Brand, "color"> & { color: string | null };
 };
 type FavoriteRow = { offer: OfferRow; saved_at: string };
+type PageResult<Row> = {
+  data: Row[] | null;
+  error: { code: string; message: string } | null;
+  status: number;
+};
+type ReadPage<Row> = (from: number, to: number) => PromiseLike<PageResult<Row>>;
 
 function toOffer({ brand: { color, ...brand }, ...offer }: OfferRow): Offer {
   return {
@@ -28,24 +44,59 @@ function toOffer({ brand: { color, ...brand }, ...offer }: OfferRow): Offer {
   };
 }
 
+function pageRows<Row>({ data, error, status }: PageResult<Row>) {
+  if (error) throw supabaseError(error, status);
+  if (!data) throw new ApiError("unknown");
+  return data;
+}
+
 async function readPages<Row>(
+  read: ReadPage<Row>,
+  pageSize = PAGE_SIZE,
+  rows: Row[] = [],
+): Promise<Row[]> {
+  for (let offset = rows.length; ; offset += pageSize) {
+    const data = pageRows(await read(offset, offset + pageSize - 1));
+    rows.push(...data);
+    if (data.length < pageSize) return rows;
+  }
+}
+
+export async function readCatalogPages<Row>(
   read: (
     from: number,
     to: number,
-  ) => PromiseLike<{
-    data: Row[] | null;
-    error: { code: string; message: string } | null;
-    status: number;
-  }>,
+    count?: "exact",
+  ) => PromiseLike<PageResult<Row> & { count: number | null }>,
 ): Promise<Row[]> {
-  const rows: Row[] = [];
-  for (let offset = 0; ; offset += PAGE_SIZE) {
-    const { data, error, status } = await read(offset, offset + PAGE_SIZE - 1);
-    if (error) throw supabaseError(error, status);
-    if (!data) throw new ApiError("unknown");
-    rows.push(...data);
-    if (data.length < PAGE_SIZE) return rows;
+  const first = await read(0, CATALOG_PAGE_SIZE - 1, "exact");
+  const rows = [...pageRows(first)];
+
+  // Фактический размер первой страницы учитывает серверный лимит на число строк.
+  const pageSize = rows.length;
+  if (pageSize === 0) return rows;
+  if (first.count === null) return readPages(read, pageSize, rows);
+  for (let offset = pageSize; offset < first.count;) {
+    const batch = [];
+    for (let index = 0; index < CATALOG_PAGE_CONCURRENCY && offset < first.count; index++) {
+      batch.push(read(offset, offset + pageSize - 1));
+      offset += pageSize;
+    }
+    const pages = await Promise.all(batch);
+    for (const page of pages) rows.push(...pageRows(page));
   }
+  return rows;
+}
+
+function activeCatalogQuery(maxPrice: number, sort: SortOrder, today: string, count?: "exact") {
+  return getSupabaseClient()
+    .from("offers")
+    .select(OFFER_COLUMNS, count ? { count } : undefined)
+    .lte("price", maxPrice)
+    .or(`valid_from.is.null,valid_from.lte.${today}`)
+    .or(`valid_to.is.null,valid_to.gte.${today}`)
+    .order("price", { ascending: sort === "price_asc" })
+    .order("id");
 }
 
 function getSessionId(): string {
@@ -63,22 +114,30 @@ async function getMetroCatalog() {
 export const supabaseApi: Api = {
   getMetroCatalog,
 
-  async listOffers({ maxPrice, sort }) {
-    const client = getSupabaseClient();
+  async listOffers({ maxPrice, sort }, signal) {
     const today = todayIso();
-    const rows = await readPages<OfferRow>((from, to) =>
-      client
-        .from("offers")
-        .select(OFFER_COLUMNS)
-        .lte("price", maxPrice)
-        .or(`valid_from.is.null,valid_from.lte.${today}`)
-        .or(`valid_to.is.null,valid_to.gte.${today}`)
-        .order("price", { ascending: sort === "price_asc" })
-        .order("id")
+    const rows = await readCatalogPages<OfferRow>((from, to, count) => {
+      const query = activeCatalogQuery(maxPrice, sort, today, count);
+      return (signal ? query.abortSignal(signal) : query)
         .range(from, to)
-        .overrideTypes<OfferRow[], { merge: false }>(),
-    );
+        .overrideTypes<OfferRow[], { merge: false }>();
+    });
     return rows.map(toOffer);
+  },
+
+  async findCheapestOfferPrice(menuPeriod, signal) {
+    const today = todayIso();
+    for (let offset = 0; ; offset += CHEAPEST_PAGE_SIZE) {
+      const query = activeCatalogQuery(MAX_BUDGET, "price_asc", today);
+      const rows = pageRows(
+        await (signal ? query.abortSignal(signal) : query)
+          .range(offset, offset + CHEAPEST_PAGE_SIZE - 1)
+          .overrideTypes<OfferRow[], { merge: false }>(),
+      );
+      const available = rows.map(toOffer).find((offer) => isOfferInVkusnoMenu(offer, menuPeriod));
+      if (available) return available.price;
+      if (rows.length < CHEAPEST_PAGE_SIZE) return null;
+    }
   },
 
   async getOffer(id, metro, metroWide, menuPeriod) {

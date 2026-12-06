@@ -67,6 +67,7 @@ export const copy = {
     ],
     cheapest: (price: number) => `Самая дешёвая акция — ${formatPrice(price)}`,
     showUpTo: (price: number) => `Показать до ${formatPrice(price)}`,
+    showMore: "Показать ещё",
   },
   filters: {
     title: "Фильтры",

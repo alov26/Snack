@@ -10,7 +10,7 @@ import { SortToggle } from "@/components/SortToggle";
 import { EmptyState, ErrorState } from "@/components/States";
 import { Button } from "@/components/ui/button";
 import { useMetroCatalog } from "@/hooks/useMetroCatalog";
-import { useOffers } from "@/hooks/useOffers";
+import { useCheapestOfferPrice, useOffers } from "@/hooks/useOffers";
 import { useVkusnoMenuPeriod } from "@/hooks/useVkusnoMenuPeriod";
 import {
   api,
@@ -26,7 +26,6 @@ import {
   DEBOUNCE_MS,
   DEFAULT_BUDGET,
   EXPANDED_METRO_RADIUS_METERS,
-  MAX_BUDGET,
   getOffersDataMode,
 } from "@/lib/config";
 import { copy } from "@/lib/copy";
@@ -46,6 +45,8 @@ import { findMetroStation, getStationOfferDistances } from "@/lib/metro";
 import { DEFAULT_SORT, parseCatalogSearch, type CatalogSearch } from "@/lib/search";
 import { cn } from "@/lib/utils";
 import { isOfferInVkusnoMenu, VKUSNO_BRAND_ID } from "@/lib/vkusnoMenu";
+
+const CARDS_PER_BATCH = 48;
 
 function describeActiveFilters(filters: OfferFilters): AnalyticsFilter[] {
   return [
@@ -172,9 +173,8 @@ function CatalogPage() {
   const isStale = isValid && (!isSettled || offers.isPlaceholderData);
   const isEmpty = !isStale && offers.isSuccess && availableOffers.length === 0;
   // Самая дешёвая действующая акция — подсказка для пустой подборки.
-  const cheapest = useOffers({ maxPrice: MAX_BUDGET, sort: "price_asc" }, isEmpty);
-  const cheapestPrice =
-    cheapest.data?.find((offer) => isOfferInVkusnoMenu(offer, menuPeriod))?.price ?? null;
+  const cheapest = useCheapestOfferPrice(menuPeriod, isEmpty);
+  const cheapestPrice = cheapest.data ?? null;
 
   const opened = useRef(false);
   useEffect(() => {
@@ -235,20 +235,31 @@ function CatalogPage() {
     setQueryInput((current) => (current.trim() === urlQuery ? current : urlQuery));
   }, [urlQuery]);
 
-  const brands = listBrands(offers.data ?? []);
-  const brandSlugs = brands.map(brandSlug);
-  // Сети из адреса, которых нет в выдаче, не учитываются.
-  const knownBrands = (raw: string | undefined) =>
-    offers.data ? splitList(raw).filter((slug) => brandSlugs.includes(slug)) : splitList(raw);
-
-  const filters: OfferFilters = {
-    query: urlQuery,
-    categories: splitList(search.cat),
-    brands: knownBrands(search.brand),
-    hiddenBrands: knownBrands(search.hide),
-    soon: search.soon === 1,
-    metro: metroFilter,
-  };
+  const brands = useMemo(() => listBrands(offers.data ?? []), [offers.data]);
+  const offersLoaded = offers.data !== undefined;
+  const filters = useMemo<OfferFilters>(() => {
+    const brandSlugs = brands.map(brandSlug);
+    // Сети из адреса, которых нет в выдаче, не учитываются.
+    const knownBrands = (raw: string | undefined) =>
+      offersLoaded ? splitList(raw).filter((slug) => brandSlugs.includes(slug)) : splitList(raw);
+    return {
+      query: urlQuery,
+      categories: splitList(search.cat),
+      brands: knownBrands(search.brand),
+      hiddenBrands: knownBrands(search.hide),
+      soon: search.soon === 1,
+      metro: metroFilter,
+    };
+  }, [
+    brands,
+    metroFilter,
+    offersLoaded,
+    search.brand,
+    search.cat,
+    search.hide,
+    search.soon,
+    urlQuery,
+  ]);
   const showMenuPeriod = brands.some(
     (brand) =>
       brand.id === VKUSNO_BRAND_ID &&
@@ -256,11 +267,14 @@ function CatalogPage() {
       !filters.hiddenBrands.includes(brandSlug(brand)),
   );
   const activeFilters = countActiveFilters(filters);
-  const visibleOffers = buildCatalogCards(
-    filterOffers(availableOffers, filters),
-    metroFilter?.distances,
+  const visibleOffers = useMemo(
+    () => buildCatalogCards(filterOffers(availableOffers, filters), filters.metro?.distances),
+    [availableOffers, filters],
   );
-  const activeFilterDetails = describeActiveFilters(filters);
+  const resultsKey = `${search.sid ?? ""}:${menuPeriod}`;
+  const [expandedResults, setExpandedResults] = useState<{ key: string; limit: number }>();
+  const cardLimit = expandedResults?.key === resultsKey ? expandedResults.limit : CARDS_PER_BATCH;
+  const activeFilterDetails = useMemo(() => describeActiveFilters(filters), [filters]);
   const dataMode = getOffersDataMode(availableOffers);
 
   // Текст запроса хранится только локально; в URL и событие попадает после паузы 500 мс.
@@ -279,17 +293,7 @@ function CatalogPage() {
       });
     }, DEBOUNCE_MS);
     return () => window.clearTimeout(timer);
-  }, [
-    queryInput,
-    urlQuery,
-    setFilters,
-    availableOffers,
-    search.cat,
-    search.brand,
-    search.hide,
-    search.soon,
-    metroFilter,
-  ]);
+  }, [queryInput, urlQuery, setFilters, availableOffers, filters]);
 
   const lastSearch = useRef<string | null>(null);
   const resultsReady =
@@ -587,28 +591,44 @@ function CatalogPage() {
             </EmptyState>
           </div>
         ) : (
-          <ul
-            aria-busy={isStale}
-            className={cn(
-              "grid grid-cols-1 gap-5 pt-[18px] transition-opacity sm:grid-cols-2 lg:grid-cols-3",
-              isStale && "opacity-50",
-            )}
-          >
-            {visibleOffers.map(({ offer, combo, addressCount, distanceMeters }, index) => (
-              <li key={offer.id}>
-                <OfferCard
-                  offer={offer}
-                  index={index}
-                  from="catalog"
-                  back={back}
-                  hideDemoBadge
-                  combo={combo}
-                  addressCount={addressCount}
-                  metroDistance={distanceMeters}
-                />
-              </li>
-            ))}
-          </ul>
+          <>
+            <ul
+              aria-busy={isStale}
+              className={cn(
+                "grid grid-cols-1 gap-5 pt-[18px] transition-opacity sm:grid-cols-2 lg:grid-cols-3",
+                isStale && "opacity-50",
+              )}
+            >
+              {visibleOffers
+                .slice(0, cardLimit)
+                .map(({ offer, combo, addressCount, distanceMeters }, index) => (
+                  <li key={offer.id}>
+                    <OfferCard
+                      offer={offer}
+                      index={index}
+                      from="catalog"
+                      back={back}
+                      hideDemoBadge
+                      combo={combo}
+                      addressCount={addressCount}
+                      metroDistance={distanceMeters}
+                    />
+                  </li>
+                ))}
+            </ul>
+            {visibleOffers.length > cardLimit && !isStale ? (
+              <Button
+                type="button"
+                variant="outline"
+                className="self-center"
+                onClick={() =>
+                  setExpandedResults({ key: resultsKey, limit: cardLimit + CARDS_PER_BATCH })
+                }
+              >
+                {copy.catalog.showMore}
+              </Button>
+            ) : null}
+          </>
         )}
       </section>
     </div>

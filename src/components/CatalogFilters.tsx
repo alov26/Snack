@@ -137,8 +137,7 @@ export function CatalogFilters({
                         type="button"
                         variant="outline"
                         size="sm"
-                        // Скрытие главнее выбора: скрытая сеть не выглядит выбранной.
-                        aria-pressed={selectedBrands.includes(slug) && !hidden}
+                        aria-pressed={selectedBrands.includes(slug)}
                         onClick={() => onToggleBrand(slug)}
                         className={cn(
                           hidden &&

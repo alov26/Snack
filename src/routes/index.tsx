@@ -37,6 +37,7 @@ import {
   joinList,
   listBrands,
   splitList,
+  toggleBrandFilter,
   toggleItem,
   type OfferFilters,
 } from "@/lib/filters";
@@ -342,21 +343,25 @@ function CatalogPage() {
     current: readonly string[],
     value: string,
   ) => {
-    const next = toggleItem(current, value);
-    const searchId = setFilters({ [key]: joinList(next) });
-    const nextFilters: OfferFilters = {
-      ...filters,
-      categories: key === "cat" ? next : filters.categories,
-      brands: key === "brand" ? next : filters.brands,
-      hiddenBrands: key === "hide" ? next : filters.hiddenBrands,
-    };
+    const nextFilters =
+      key === "cat"
+        ? { ...filters, categories: toggleItem(current, value) }
+        : {
+            ...filters,
+            ...toggleBrandFilter(filters, key === "brand" ? "brands" : "hiddenBrands", value),
+          };
+    const searchId = setFilters(
+      key === "cat"
+        ? { cat: joinList(nextFilters.categories) }
+        : { brand: joinList(nextFilters.brands), hide: joinList(nextFilters.hiddenBrands) },
+    );
     trackFilterApplied({
       offers: availableOffers,
       filters: nextFilters,
       searchId,
       type,
       value,
-      active: next.includes(value),
+      active: !current.includes(value),
     });
   };
 

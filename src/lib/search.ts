@@ -89,6 +89,13 @@ export function parseSimulateSearch(search: Record<string, unknown>): SimulateSe
 
 export function parseCatalogSearch(search: Record<string, unknown>): CatalogSearch {
   const metro = parseMetro(search["metro"]);
+  const hide = parseList(search["hide"], isBrandSlug);
+  const hiddenBrands = splitList(hide);
+  const brand = joinList(
+    splitList(parseList(search["brand"], isBrandSlug)).filter(
+      (slug) => !hiddenBrands.includes(slug),
+    ),
+  );
   return {
     budget: parseBudget(search["budget"]),
     sort: parseSort(search["sort"]),
@@ -96,8 +103,8 @@ export function parseCatalogSearch(search: Record<string, unknown>): CatalogSear
     simulate: parseSimulate(search["simulate"]),
     q: parseQuery(search["q"]),
     cat: parseList(search["cat"], isCategory),
-    brand: parseList(search["brand"], isBrandSlug),
-    hide: parseList(search["hide"], isBrandSlug),
+    brand,
+    hide,
     soon: parseFlag(search["soon"]),
     metro,
     metroWide: metro ? parseFlag(search["metroWide"]) : undefined,

@@ -41,6 +41,22 @@ export function toggleItem(items: readonly string[], item: string): string[] {
   return items.includes(item) ? items.filter((other) => other !== item) : [...items, item];
 }
 
+type BrandFilters = Pick<OfferFilters, "brands" | "hiddenBrands">;
+
+export function toggleBrandFilter(
+  { brands, hiddenBrands }: BrandFilters,
+  key: keyof BrandFilters,
+  slug: string,
+): BrandFilters {
+  return {
+    brands: key === "brands" ? toggleItem(brands, slug) : brands.filter((other) => other !== slug),
+    hiddenBrands:
+      key === "hiddenBrands"
+        ? toggleItem(hiddenBrands, slug)
+        : hiddenBrands.filter((other) => other !== slug),
+  };
+}
+
 /** Имя сети для адреса страницы: «brand-a» -> «a». */
 export function brandSlug(brand: Brand): string {
   return brand.id.replace(/^brand-/, "");

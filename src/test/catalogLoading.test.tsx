@@ -1,3 +1,4 @@
+import { createClient } from "@supabase/supabase-js";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { renderHook, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
@@ -6,7 +7,9 @@ import { expect, it, vi } from "vitest";
 import { useOffers } from "@/hooks/useOffers";
 import { api, type SortOrder } from "@/lib/api";
 import { getMockOffers } from "@/lib/api/mockData";
-import { readCatalogPages } from "@/lib/api/supabaseApi";
+import { readCatalogPages, supabaseApi } from "@/lib/api/supabaseApi";
+import * as supabaseClient from "@/lib/api/supabaseClient";
+import { getStationOfferDistances } from "@/lib/metro";
 
 it("reads the whole catalog in order with bounded concurrency and a smaller server limit", async () => {
   const values = Array.from({ length: 2351 }, (_, index) => index);
@@ -69,5 +72,50 @@ it("changes sort order without fetching the same budget again", async () => {
     unmount();
     client.clear();
     list.mockRestore();
+  }
+});
+
+it("filters price, selected and hidden brands, and metro IDs on every catalog request", async () => {
+  const requests: URL[] = [];
+  const fetch = vi.fn<typeof globalThis.fetch>(async (input) => {
+    const url = new URL(input instanceof Request ? input.url : input);
+    requests.push(url);
+    return new Response("[]", { headers: { "content-range": "*/0" } });
+  });
+  const client = createClient("https://example.com", "test-key", {
+    global: { fetch },
+    auth: { persistSession: false },
+  });
+  const clientSpy = vi.spyOn(supabaseClient, "getSupabaseClient").mockReturnValue(client);
+  try {
+    const metro = { stationId: "5.104", expanded: true };
+    const catalog = await supabaseApi.getMetroCatalog!();
+    const expectedIds = getStationOfferDistances(catalog, metro.stationId, metro.expanded);
+    expect(
+      await supabaseApi.listOffers({
+        maxPrice: 500,
+        sort: "price_asc",
+        brandIds: ["brand-burger-king"],
+        hiddenBrandIds: ["brand-rostics"],
+        metro,
+      }),
+    ).toEqual([]);
+
+    expect(requests.length).toBeGreaterThan(1);
+    const requestedIds = requests.flatMap((request) => {
+      expect(request.href.length).toBeLessThan(8192);
+      expect(request.searchParams.get("price")).toBe("lte.500");
+      expect(request.searchParams.getAll("brand_id")).toEqual([
+        "in.(brand-burger-king)",
+        'not.in.("brand-rostics")',
+      ]);
+      const filter = request.searchParams.get("id");
+      expect(filter).toMatch(/^in\.\(/);
+      return filter?.slice(4, -1).split(",") ?? [];
+    });
+    expect(requestedIds).toHaveLength(expectedIds.size);
+    expect(new Set(requestedIds)).toEqual(new Set(expectedIds.keys()));
+  } finally {
+    clientSpy.mockRestore();
   }
 });

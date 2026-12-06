@@ -74,6 +74,19 @@ export interface MetroCatalog {
 
 export type SortOrder = "price_asc" | "price_desc";
 
+export interface CatalogScope {
+  brandIds?: readonly string[] | undefined;
+  hiddenBrandIds?: readonly string[] | undefined;
+  metro?: { stationId: string; expanded: boolean } | undefined;
+}
+
+export type CatalogOffersQuery = CatalogScope & { maxPrice: number; sort: SortOrder };
+
+export interface CatalogBudgetStats {
+  count: number;
+  dataMode: CatalogDataMode;
+}
+
 export type EventName =
   | "catalog_opened"
   | "search_completed"
@@ -164,7 +177,13 @@ export class ApiError extends Error {
 
 export interface Api {
   /** Только действующие предложения (valid_to не в прошлом). */
-  listOffers(p: { maxPrice: number; sort: SortOrder }, signal?: AbortSignal): Promise<Offer[]>;
+  listOffers(p: CatalogOffersQuery, signal?: AbortSignal): Promise<Offer[]>;
+  listCatalogBrands(maxPrice: number, signal?: AbortSignal): Promise<Brand[]>;
+  getCatalogBudgetStats(
+    maxPrice: number,
+    menuPeriod: VkusnoMenuPeriod,
+    signal?: AbortSignal,
+  ): Promise<CatalogBudgetStats>;
   findCheapestOfferPrice(
     menuPeriod: VkusnoMenuPeriod,
     signal?: AbortSignal,

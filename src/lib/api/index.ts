@@ -31,6 +31,8 @@ export type {
   AnalyticsFilter,
   Brand,
   CatalogDataMode,
+  CatalogOffersQuery,
+  CatalogScope,
   Category,
   Channel,
   EventName,

@@ -1,6 +1,12 @@
-import type { Offer, OfferAddress } from "./api";
+import type { CatalogBudgetStats, Offer, OfferAddress } from "./api/types";
+import { getOffersDataMode } from "./config";
 import { nearestOfferDistance } from "./metro";
-import { menuAvailabilityNote, VKUSNO_BRAND_ID } from "./vkusnoMenu";
+import {
+  isOfferInVkusnoMenu,
+  menuAvailabilityNote,
+  VKUSNO_BRAND_ID,
+  type VkusnoMenuPeriod,
+} from "./vkusnoMenu";
 
 /** Вся выдача учебная: бейдж на карточках заменяется одним баннером над подборкой. */
 export function allDemo(offers: readonly Offer[]): boolean {
@@ -272,6 +278,14 @@ export function buildCatalogCards(
   }
 
   return cards;
+}
+
+export function getCatalogBudgetStats(
+  offers: readonly Offer[],
+  menuPeriod: VkusnoMenuPeriod,
+): CatalogBudgetStats {
+  const available = offers.filter((offer) => isOfferInVkusnoMenu(offer, menuPeriod));
+  return { count: buildCatalogCards(available).length, dataMode: getOffersDataMode(available) };
 }
 
 const dessertStickers = [

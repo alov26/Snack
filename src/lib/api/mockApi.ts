@@ -1,4 +1,6 @@
+import { getCatalogBudgetStats } from "../catalog";
 import { MAX_BUDGET } from "../config";
+import { listBrands } from "../filters";
 import { todayIso } from "../format";
 import { getMockOffers } from "./mockData";
 import {
@@ -137,13 +139,28 @@ function isActive(offer: Offer): boolean {
 }
 
 export const mockApi: Api = {
-  async listOffers({ maxPrice, sort }) {
+  async listOffers({ maxPrice, sort, brandIds, hiddenBrandIds }) {
     const mode = await respond("read");
     if (mode === "empty") return [];
     const direction = sort === "price_asc" ? 1 : -1;
     return getMockOffers()
-      .filter((offer) => isActive(offer) && offer.price <= maxPrice)
+      .filter(
+        (offer) =>
+          isActive(offer) &&
+          offer.price <= maxPrice &&
+          (!brandIds?.length || brandIds.includes(offer.brand.id)) &&
+          !hiddenBrandIds?.includes(offer.brand.id),
+      )
       .sort((a, b) => (a.price - b.price) * direction);
+  },
+
+  async listCatalogBrands(maxPrice) {
+    return listBrands(await mockApi.listOffers({ maxPrice, sort: "price_asc" }));
+  },
+
+  async getCatalogBudgetStats(maxPrice, menuPeriod) {
+    const offers = await mockApi.listOffers({ maxPrice, sort: "price_asc" });
+    return getCatalogBudgetStats(offers, menuPeriod);
   },
 
   async findCheapestOfferPrice() {

@@ -1,4 +1,10 @@
-import { getMenuOfferFamily, groupOffers, readOfferAddress, resolveOfferEmoji } from "../catalog";
+import {
+  getCatalogBudgetStats,
+  getMenuOfferFamily,
+  groupOffers,
+  readOfferAddress,
+  resolveOfferEmoji,
+} from "../catalog";
 import { DEFAULT_DATA_MODE, MAX_BUDGET } from "../config";
 import { todayIso } from "../format";
 import { findMetroStation, getStationOfferDistances } from "../metro";
@@ -13,20 +19,29 @@ import {
   type SortOrder,
 } from "./types";
 
+const BRAND_COLUMNS = "id, name, logo_url, official_url, color";
+const BUDGET_STATS_COLUMNS =
+  "id, brand_id, title, price, composition, conditions, restrictions, city, channels, valid_from, valid_to, source_url, is_demo, categories";
 const OFFER_COLUMNS = `
   id, title, price, old_price, composition, conditions, restrictions, city, channels,
   valid_from, valid_to, source_url, checked_at, is_demo, categories, emoji,
-  brand:brands!inner(id, name, logo_url, official_url, color)
+  brand:brands!inner(${BRAND_COLUMNS})
 `;
 const PAGE_SIZE = 500;
 const CATALOG_PAGE_SIZE = 1000;
 const CATALOG_PAGE_CONCURRENCY = 6;
 const CHEAPEST_PAGE_SIZE = 100;
+// Leave room for the SELECT, price, dates and other filters in the GET URL.
+const METRO_IDS_QUERY_BYTES = 5_500;
 const SESSION_ID_KEY = "perekus.supabase.session_id";
 let eventWriteQueue: Promise<void> = Promise.resolve();
 
+type BrandRow = Omit<Brand, "color"> & { color: string | null };
 type OfferRow = Omit<Offer, "brand" | "addresses" | "relatedOfferIds" | "menuVariantCount"> & {
-  brand: Omit<Brand, "color"> & { color: string | null };
+  brand: BrandRow;
+};
+type BudgetStatsRow = Omit<OfferRow, "brand" | "emoji" | "old_price" | "checked_at"> & {
+  brand_id: string;
 };
 type FavoriteRow = { offer: OfferRow; saved_at: string };
 type PageResult<Row> = {
@@ -36,11 +51,15 @@ type PageResult<Row> = {
 };
 type ReadPage<Row> = (from: number, to: number) => PromiseLike<PageResult<Row>>;
 
-function toOffer({ brand: { color, ...brand }, ...offer }: OfferRow): Offer {
+function toBrand({ color, ...brand }: BrandRow): Brand {
+  return color === null ? brand : { ...brand, color };
+}
+
+function toOffer({ brand, ...offer }: OfferRow): Offer {
   return {
     ...offer,
     emoji: resolveOfferEmoji(offer),
-    brand: color === null ? brand : { ...brand, color },
+    brand: toBrand(brand),
   };
 }
 
@@ -88,15 +107,40 @@ export async function readCatalogPages<Row>(
   return rows;
 }
 
-function activeCatalogQuery(maxPrice: number, sort: SortOrder, today: string, count?: "exact") {
+function activeCatalogQuery(
+  maxPrice: number,
+  sort: SortOrder,
+  today: string,
+  count?: "exact",
+  columns = OFFER_COLUMNS,
+) {
   return getSupabaseClient()
     .from("offers")
-    .select(OFFER_COLUMNS, count ? { count } : undefined)
+    .select(columns, count ? { count } : undefined)
     .lte("price", maxPrice)
     .or(`valid_from.is.null,valid_from.lte.${today}`)
     .or(`valid_to.is.null,valid_to.gte.${today}`)
     .order("price", { ascending: sort === "price_asc" })
     .order("id");
+}
+
+function metroIdBatches(ids: Iterable<string>): string[][] {
+  const batches: string[][] = [];
+  let batch: string[] = [];
+  let bytes = 0;
+  for (const id of ids) {
+    // Include encoded commas and optional quotes used by the PostgREST in filter.
+    const itemBytes = encodeURIComponent(id).length + 9;
+    if (batch.length > 0 && bytes + itemBytes > METRO_IDS_QUERY_BYTES) {
+      batches.push(batch);
+      batch = [];
+      bytes = 0;
+    }
+    batch.push(id);
+    bytes += itemBytes;
+  }
+  if (batch.length > 0) batches.push(batch);
+  return batches;
 }
 
 function getSessionId(): string {
@@ -114,15 +158,81 @@ async function getMetroCatalog() {
 export const supabaseApi: Api = {
   getMetroCatalog,
 
-  async listOffers({ maxPrice, sort }, signal) {
+  async listOffers({ maxPrice, sort, brandIds, hiddenBrandIds, metro }, signal) {
     const today = todayIso();
-    const rows = await readCatalogPages<OfferRow>((from, to, count) => {
-      const query = activeCatalogQuery(maxPrice, sort, today, count);
+    const readOffers = (ids?: string[]) =>
+      readCatalogPages<OfferRow>((from, to, count) => {
+        const query = activeCatalogQuery(maxPrice, sort, today, count);
+        if (brandIds?.length) query.in("brand_id", brandIds);
+        if (hiddenBrandIds?.length) {
+          query.not(
+            "brand_id",
+            "in",
+            `(${hiddenBrandIds.map((id) => JSON.stringify(id)).join(",")})`,
+          );
+        }
+        if (ids) query.in("id", ids);
+        return (signal ? query.abortSignal(signal) : query)
+          .range(from, to)
+          .overrideTypes<OfferRow[], { merge: false }>();
+      });
+
+    if (!metro) return (await readOffers()).map(toOffer);
+
+    const catalog = await getMetroCatalog();
+    const distances = getStationOfferDistances(catalog, metro.stationId, metro.expanded);
+    const batches = metroIdBatches(distances.keys());
+    const rows: OfferRow[] = [];
+    for (let offset = 0; offset < batches.length; offset += CATALOG_PAGE_CONCURRENCY) {
+      const pages = await Promise.all(
+        batches.slice(offset, offset + CATALOG_PAGE_CONCURRENCY).map(readOffers),
+      );
+      for (const page of pages) rows.push(...page);
+    }
+    const direction = sort === "price_asc" ? 1 : -1;
+    rows.sort(
+      (a, b) => (a.price - b.price) * direction || (a.id < b.id ? -1 : Number(a.id > b.id)),
+    );
+    return rows.map(toOffer);
+  },
+
+  async listCatalogBrands(maxPrice, signal) {
+    const today = todayIso();
+    const rows = await readPages<BrandRow>((from, to) => {
+      const query = getSupabaseClient()
+        .from("brands")
+        .select(`${BRAND_COLUMNS}, offers!inner()`)
+        .lte("offers.price", maxPrice)
+        .or(`valid_from.is.null,valid_from.lte.${today}`, { referencedTable: "offers" })
+        .or(`valid_to.is.null,valid_to.gte.${today}`, { referencedTable: "offers" })
+        .limit(1, { referencedTable: "offers" })
+        .order("id")
+        .range(from, to);
+      return (signal ? query.abortSignal(signal) : query).overrideTypes<
+        BrandRow[],
+        { merge: false }
+      >();
+    });
+    return rows.map(toBrand).sort((a, b) => a.name.localeCompare(b.name, "ru"));
+  },
+
+  async getCatalogBudgetStats(maxPrice, menuPeriod, signal) {
+    const today = todayIso();
+    const rows = await readCatalogPages<BudgetStatsRow>((from, to, count) => {
+      const query = activeCatalogQuery(maxPrice, "price_asc", today, count, BUDGET_STATS_COLUMNS);
       return (signal ? query.abortSignal(signal) : query)
         .range(from, to)
-        .overrideTypes<OfferRow[], { merge: false }>();
+        .overrideTypes<BudgetStatsRow[], { merge: false }>();
     });
-    return rows.map(toOffer);
+    // The grouping rules only use the brand ID and the fields in BUDGET_STATS_COLUMNS.
+    const offers = rows.map(({ brand_id, ...row }) => ({
+      ...row,
+      brand: { id: brand_id, name: "", logo_url: null, official_url: "" },
+      emoji: null,
+      old_price: null,
+      checked_at: "",
+    }));
+    return getCatalogBudgetStats(offers, menuPeriod);
   },
 
   async findCheapestOfferPrice(menuPeriod, signal) {

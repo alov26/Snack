@@ -7,7 +7,7 @@ import {
   readOfferAddress,
   resolveOfferEmoji,
 } from "../catalog";
-import { MAX_BUDGET } from "../config";
+import { ENDING_SOON_DAYS, MAX_BUDGET, USE_PREPARED_CATALOG } from "../config";
 import { filterOffers } from "../filters";
 import { todayIso } from "../format";
 import { findMetroStation, getStationOfferDistances } from "../metro";
@@ -46,13 +46,26 @@ let eventWriteQueue: Promise<void> = Promise.resolve();
 type BrandRow = Omit<Brand, "color"> & { color: string | null };
 type OfferRow = Omit<
   Offer,
-  "brand" | "addresses" | "relatedOfferIds" | "menuVariantCount" | "priceRange"
+  "brand" | "addresses" | "addressCount" | "relatedOfferIds" | "menuVariantCount" | "priceRange"
 > & {
   brand: BrandRow;
 };
 type CatalogPageRow = Omit<OfferRow, "brand"> & { brand_id: string };
 type BudgetStatsRow = Omit<CatalogPageRow, "emoji" | "old_price" | "checked_at">;
 type FavoriteRow = { offer: OfferRow; saved_at: string };
+type PreparedOfferRow = OfferRow & Pick<Offer, "addressCount" | "relatedOfferIds" | "priceRange">;
+type PreparedCatalogResponse = {
+  budgetCount: number;
+  resultsCount: number;
+  cards: {
+    offer: PreparedOfferRow;
+    addressCount: number;
+    combo?: {
+      family: "stripsy" | "naggetsy";
+      portions: { quantity: number; offers: PreparedOfferRow[] }[];
+    };
+  }[];
+};
 type PageResult<Row> = {
   data: Row[] | null;
   error: { code: string; message: string } | null;
@@ -259,8 +272,58 @@ export const supabaseApi: Api & Required<Pick<Api, "listCatalogPage">> = {
     return rows.map(toOffer);
   },
 
-  async listCatalogPage({ maxPrice, pageSize, filters, menuPeriod, ...scope }, previous, signal) {
+  async listCatalogPage(
+    { maxPrice, pageSize, filters, menuPeriod, sort, ...scope },
+    previous,
+    signal,
+  ) {
     const today = todayIso();
+    if (USE_PREPARED_CATALOG && menuPeriod === "regular") {
+      const offset = previous?.shownCount ?? 0;
+      const query = getSupabaseClient().rpc("snack_prepared_catalog_page", {
+        p_budget: maxPrice,
+        p_date: today,
+        p_desc: sort === "price_desc",
+        p_offset: offset,
+        p_limit: pageSize,
+        p_brands: filters.brands.map((slug) => `brand-${slug}`),
+        p_hidden: filters.hiddenBrands.map((slug) => `brand-${slug}`),
+        p_categories: filters.categories,
+        p_query: filters.query.trim(),
+        p_soon_days: filters.soon ? ENDING_SOON_DAYS : null,
+      });
+      const { data: result, error, status } = await (signal ? query.abortSignal(signal) : query);
+      if (error) throw supabaseError(error, status);
+      const data = result as unknown as PreparedCatalogResponse | null;
+      if (!Array.isArray(data?.cards)) throw new ApiError("unknown");
+      const cards = data.cards.map(({ offer, addressCount, combo }) => ({
+        offer: toOffer(offer),
+        addressCount,
+        distanceMeters: undefined,
+        ...(combo
+          ? {
+              combo: {
+                family: combo.family,
+                portions: combo.portions.map(({ quantity, offers }) => ({
+                  quantity,
+                  offers: offers.map(toOffer),
+                })),
+              },
+            }
+          : {}),
+      }));
+      const shownCount = offset + cards.length;
+      return {
+        offers: [],
+        brands: [],
+        additionalOffers: [],
+        loadedPriceSources: [],
+        priceCeiling: maxPrice,
+        shownCount,
+        hasMore: shownCount < data.resultsCount && cards.length > 0,
+        prepared: { ...data, cards: [...(previous?.prepared?.cards ?? []), ...cards] },
+      };
+    }
     const offers = [...(previous?.offers ?? [])];
     const readBrands = () => {
       const query = getSupabaseClient().from("brands").select(BRAND_COLUMNS);

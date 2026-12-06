@@ -1,4 +1,5 @@
 import type { OfferFilters } from "../filters";
+import type { CatalogCard } from "../catalog";
 import type { VkusnoMenuPeriod } from "../vkusnoMenu";
 
 export type Channel = "in_restaurant" | "app" | "delivery" | "takeaway";
@@ -49,6 +50,7 @@ export interface Offer {
   checked_at: string;
   is_demo: boolean;
   addresses?: OfferAddress[];
+  addressCount?: number;
   relatedOfferIds?: string[];
   menuVariantCount?: number;
 }
@@ -91,6 +93,7 @@ export type CatalogPageQuery = Omit<CatalogScope, "metro"> & {
   maxPrice: number;
   pageSize: number;
   menuPeriod: VkusnoMenuPeriod;
+  sort?: SortOrder;
   filters: Omit<OfferFilters, "metro">;
 };
 
@@ -102,6 +105,7 @@ export interface CatalogPage {
   priceCeiling: number;
   shownCount: number;
   hasMore: boolean;
+  prepared?: { cards: CatalogCard[]; budgetCount: number; resultsCount: number };
 }
 
 export interface OfferPriceRangeQuery {

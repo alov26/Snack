@@ -33,6 +33,7 @@ import {
   DEFAULT_BUDGET,
   EXPANDED_METRO_RADIUS_METERS,
   getOffersDataMode,
+  USE_PREPARED_CATALOG,
 } from "@/lib/config";
 import { copy } from "@/lib/copy";
 import { iconProps } from "@/lib/icons";
@@ -241,15 +242,27 @@ function CatalogPage() {
   const [expandedResults, setExpandedResults] = useState<{ key: string; limit: number }>();
   const cardLimit = expandedResults?.key === resultsKey ? expandedResults.limit : CARDS_PER_BATCH;
   const canLoadOffers = isValid && isSettled && !waitingForFilters && !filterLoadFailed;
-  const wantsPagedCatalog = Boolean(api.listCatalogPage && !search.metro && sort === "price_asc");
+  const wantsPreparedCatalog = USE_PREPARED_CATALOG && menuPeriod === "regular";
+  const wantsPagedCatalog = Boolean(
+    api.listCatalogPage && !search.metro && (wantsPreparedCatalog || sort === "price_asc"),
+  );
   const catalogPages = useCatalogPages(
-    { maxPrice: budget, pageSize: CARDS_PER_BATCH, menuPeriod, filters, brandIds, hiddenBrandIds },
+    {
+      maxPrice: budget,
+      pageSize: CARDS_PER_BATCH,
+      menuPeriod,
+      filters,
+      brandIds,
+      hiddenBrandIds,
+      ...(wantsPreparedCatalog ? { sort } : {}),
+    },
     search.sid,
     canLoadOffers && wantsPagedCatalog,
   );
   const loadedPage = catalogPages.data?.pages[0];
   const usingPagedCatalog =
     wantsPagedCatalog && (!catalogPages.isError || loadedPage !== undefined);
+  const prepared = usingPagedCatalog ? loadedPage?.prepared : undefined;
   const offers = useOffers(
     {
       maxPrice: budget,
@@ -300,21 +313,24 @@ function CatalogPage() {
   const activeFilters = countActiveFilters(filters);
   const visibleOffers = useMemo(
     () =>
+      prepared?.cards ??
       buildCatalogCards(
         filterOffers(availableOffers, filters),
         filters.metro?.distances,
         mergePrices,
       ),
-    [availableOffers, filters, mergePrices],
+    [availableOffers, filters, mergePrices, prepared],
   );
-  const checkEmptyBudget = resultsReady && hasServerFilters && visibleOffers.length === 0;
+  const checkEmptyBudget =
+    !prepared && resultsReady && hasServerFilters && visibleOffers.length === 0;
   const emptyBudgetCount = useQuery({
     ...catalogBudgetOffersOptions(queryClient, budget),
     enabled: checkEmptyBudget,
     select: (rows) =>
       checkEmptyBudget ? getCatalogBudgetStats(rows, menuPeriod, mergePrices).count : undefined,
   });
-  const budgetResultsCount = hasServerFilters ? emptyBudgetCount.data : unfilteredCount;
+  const budgetResultsCount =
+    prepared?.budgetCount ?? (hasServerFilters ? emptyBudgetCount.data : unfilteredCount);
   const isEmpty = resultsReady && budgetResultsCount === 0;
   const cheapest = useCheapestOfferPrice(menuPeriod, isEmpty);
   const cheapestPrice = cheapest.data ?? null;
@@ -346,6 +362,13 @@ function CatalogPage() {
     const pending = pendingFilter.current;
     const change = pending?.searchId === searchId ? pending.change : undefined;
     const getCounts = async () => {
+      if (prepared) {
+        return {
+          budgetCount: prepared.budgetCount,
+          resultsCount: prepared.resultsCount,
+          dataMode: visibleDataMode,
+        };
+      }
       if (!hasServerFilters && !partialResults) {
         return {
           budgetCount: unfilteredCount ?? visibleOffers.length,
@@ -417,6 +440,7 @@ function CatalogPage() {
     );
   }, [
     resultsReady,
+    prepared,
     partialResults,
     search.sid,
     queryClient,
@@ -578,7 +602,7 @@ function CatalogPage() {
             data-price-ceiling={usingPagedCatalog ? loadedPage?.priceCeiling : undefined}
           >
             {resultsReady
-              ? partialResults
+              ? partialResults || (prepared && loadedPage?.hasMore)
                 ? copy.catalog.firstPage(cardsToShow, budget)
                 : copy.catalog.found(visibleOffers.length, budget)
               : copy.catalog.resultsTitle}

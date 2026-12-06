@@ -3,6 +3,7 @@ import {
   isAuthRetryableFetchError,
   type SupabaseClient,
 } from "@supabase/supabase-js";
+import { CATALOG_SUPABASE_URL } from "../config";
 import { ApiError } from "./types";
 
 let client: SupabaseClient | undefined;
@@ -10,12 +11,12 @@ let pendingUserId: Promise<string> | undefined;
 
 export function getSupabaseClient(): SupabaseClient {
   if (client) return client;
-  const url = import.meta.env.VITE_SUPABASE_URL || "https://bxtqwlkmjxalsiuusgdq.supabase.co";
-  const key = import.meta.env.VITE_SUPABASE_ANON_KEY || "sb_publishable_ISfwahotOclu7iLtx7XdIA_YmQqzMhc";
+  const key =
+    import.meta.env.VITE_SUPABASE_ANON_KEY || "sb_publishable_ISfwahotOclu7iLtx7XdIA_YmQqzMhc";
   if (typeof window === "undefined") throw new ApiError("unknown");
 
   try {
-    client = createClient(url, key, { auth: { detectSessionInUrl: false } });
+    client = createClient(CATALOG_SUPABASE_URL, key, { auth: { detectSessionInUrl: false } });
     return client;
   } catch {
     throw new ApiError("unknown");

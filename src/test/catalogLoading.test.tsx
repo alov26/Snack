@@ -152,26 +152,47 @@ it("widens the price window after grouping and completes portions above the cuto
     restrictions: null,
     source_url: `https://vkusnoitochka.ru/menu/kombo-obed_2/stripsy-${quantity}-sht-kombo_2`,
   });
-  const pie = { ...coffee, id: "pie", title: "Пирожок", price: 310 };
+  const pie = { ...coffee, id: "pie", title: "Пирожок", price: 560 };
   const secondPie = { ...pie, id: "pie-b", conditions: anotherCoffee.conditions };
-  const tea = { ...coffee, id: "tea", title: "Чай", price: 325 };
-  const cookie = { ...coffee, id: "cookie", title: "Печенье", price: 325 };
-  const rows = [coffee, anotherCoffee, combo(3, 190), pie, secondPie, cookie, tea, combo(7, 460)];
+  const tea = { ...coffee, id: "tea", title: "Чай", price: 650 };
+  const cookie = { ...coffee, id: "cookie", title: "Печенье", price: 650 };
+  const expensiveCoffee = { ...anotherCoffee, price: 660, id: "coffee-c" };
+  const rows = [
+    coffee,
+    anotherCoffee,
+    combo(3, 285),
+    pie,
+    secondPie,
+    cookie,
+    tea,
+    expensiveCoffee,
+    combo(7, 760),
+  ];
   const priceWindows: string[][] = [];
   const fetch = vi.fn<typeof globalThis.fetch>(async (input) => {
-    const { searchParams } = new URL(input instanceof Request ? input.url : input);
+    const url = new URL(input instanceof Request ? input.url : input);
+    if (url.pathname.endsWith("/brands")) {
+      const brands = [...new Map(rows.map(({ brand }) => [brand.id, brand])).values()];
+      return new Response(JSON.stringify(brands));
+    }
+    const { searchParams } = url;
     expect(searchParams.get("is_demo")).toBe("eq.false");
     const bounds = searchParams.getAll("price");
     priceWindows.push(bounds);
     const upperBound = Number(bounds[0]?.split(".")[1]);
     const lowerBound = Number(bounds[1]?.split(".")[1]);
-    const brand = searchParams.get("brand_id");
+    const sources = searchParams.getAll("or").find((entry) => entry.includes("source_url"));
     const matches = rows.filter(
-      ({ price, brand: rowBrand }) =>
-        price > lowerBound && price <= upperBound && (!brand || brand === `eq.${rowBrand.id}`),
+      ({ price, source_url }) =>
+        price > lowerBound &&
+        price <= upperBound &&
+        (!sources ||
+          sources.includes(JSON.stringify(source_url)) ||
+          source_url.includes("stripsy-")),
     );
-    return new Response(JSON.stringify(matches), {
-      headers: { "content-range": `0-${matches.length - 1}/${matches.length}` },
+    const offers = matches.map(({ brand, ...offer }) => ({ ...offer, brand_id: brand.id }));
+    return new Response(JSON.stringify(offers), {
+      headers: { "content-range": `0-${offers.length - 1}/${offers.length}` },
     });
   });
   const client = createClient("https://example.com", "test-key", {
@@ -181,7 +202,7 @@ it("widens the price window after grouping and completes portions above the cuto
   const clientSpy = vi.spyOn(supabaseClient, "getSupabaseClient").mockReturnValue(client);
   try {
     const params = {
-      maxPrice: 500,
+      maxPrice: 900,
       pageSize: 2,
       menuPeriod: "regular" as const,
       filters: { query: "", categories: [], brands: [], hiddenBrands: [], soon: false },
@@ -189,25 +210,25 @@ it("widens the price window after grouping and completes portions above the cuto
     const page = await supabaseApi.listCatalogPage(params);
 
     expect(priceWindows).toEqual([
-      ["lte.150", "gt.-1"],
-      ["lte.300", "gt.150"],
-      ["lte.500", "gt.300"],
+      ["lte.275", "gt.-1"],
+      ["lte.550", "gt.275"],
+      ["lte.900", "gt.550"],
     ]);
-    expect(page).toMatchObject({ priceCeiling: 300, shownCount: 2, hasMore: true });
-    const cards = buildCatalogCards([...page.offers, ...page.additionalPortions]);
-    expect(cards).toMatchObject([
-      { offer: { id: "coffee-a" }, addressCount: 2 },
+    expect(page).toMatchObject({ priceCeiling: 550, shownCount: 2, hasMore: true });
+    const cards = buildCatalogCards([...page.offers, ...page.additionalOffers], undefined, true);
+    expect(cards.slice(0, page.shownCount)).toMatchObject([
+      { offer: { id: "coffee-a", priceRange: { min: 90, max: 660 } }, addressCount: 2 },
       {
         offer: { id: "strips-3" },
-        combo: { portions: [{ quantity: 3 }, { quantity: 7, offers: [{ price: 460 }] }] },
+        combo: { portions: [{ quantity: 3 }, { quantity: 7, offers: [{ price: 760 }] }] },
       },
     ]);
 
     const nextPage = await supabaseApi.listCatalogPage(params, page);
-    expect(priceWindows.slice(3)).toEqual([["lte.325", "gt.300"]]);
-    expect(nextPage).toMatchObject({ priceCeiling: 325, shownCount: 4, hasMore: true });
+    expect(priceWindows.slice(3)).toEqual([["lte.650", "gt.550"]]);
+    expect(nextPage).toMatchObject({ priceCeiling: 650, shownCount: 4, hasMore: true });
     expect(
-      buildCatalogCards([...nextPage.offers, ...nextPage.additionalPortions])
+      buildCatalogCards([...nextPage.offers, ...nextPage.additionalOffers], undefined, true)
         .slice(0, nextPage.shownCount)
         .map(({ offer, addressCount }) => [offer.id, addressCount]),
     ).toEqual([
@@ -219,17 +240,18 @@ it("widens the price window after grouping and completes portions above the cuto
 
     const lastPage = await supabaseApi.listCatalogPage(params, nextPage);
     expect(priceWindows.slice(4)).toEqual([
-      ["lte.350", "gt.325"],
-      ["lte.400", "gt.350"],
-      ["lte.500", "gt.400"],
+      ["lte.750", "gt.650"],
+      ["lte.900", "gt.750"],
     ]);
     expect(lastPage).toMatchObject({
-      priceCeiling: 500,
+      priceCeiling: 900,
       shownCount: 5,
       hasMore: false,
-      additionalPortions: [],
+      additionalOffers: [],
     });
-    expect(buildCatalogCards(lastPage.offers)).toEqual(buildCatalogCards(rows));
+    expect(buildCatalogCards(lastPage.offers, undefined, true)).toEqual(
+      buildCatalogCards(rows, undefined, true),
+    );
   } finally {
     clientSpy.mockRestore();
   }
@@ -265,6 +287,15 @@ it("limits public brands, counts, offer links, and favorites to real records", a
       favorites: "offer.is_demo",
     };
     reads.push([table, url.searchParams.get(filters[table] ?? "")]);
+    expect(
+      url.searchParams.get(
+        table === "brands"
+          ? "offers.source_url"
+          : table === "favorites"
+            ? "offer.source_url"
+            : "source_url",
+      ),
+    ).toBe("not.like.https://dodopizza.ru/*/product/2-sousa");
     return new Response("[]", { headers: { "content-range": "*/0" } });
   });
   const client = createClient("https://example.com", "test-key", {

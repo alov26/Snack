@@ -30,6 +30,7 @@ export interface CatalogSearch {
 
 export interface OfferSearch extends CatalogSearch {
   from?: OfferSource | undefined;
+  range?: 1 | undefined;
 }
 
 export interface SimulateSearch {
@@ -119,8 +120,10 @@ export function parseOfferSearch(search: Record<string, unknown>): OfferSearch {
     sort: parseSort(search["sort"]),
     simulate: parseSimulate(search["simulate"]),
     sid: parseSearchId(search["sid"]),
+    q: parseQuery(search["q"]),
     metro,
     metroWide: metro ? parseFlag(search["metroWide"]) : undefined,
+    range: !metro && from === "catalog" ? parseFlag(search["range"]) : undefined,
     from: from === "catalog" || from === "favorites" ? from : undefined,
   };
 }

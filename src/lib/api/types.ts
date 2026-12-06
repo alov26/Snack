@@ -15,6 +15,7 @@ export interface Brand {
 
 export interface OfferAddress {
   address: string;
+  price?: number;
   oldPrice: number | null;
   sourceUrl?: string;
   distanceMeters?: number;
@@ -29,6 +30,7 @@ export interface Offer {
   title: string;
   /** Целые рубли. */
   price: number;
+  priceRange?: { min: number; max: number };
   old_price: number | null;
   composition: string[];
   conditions: string;
@@ -94,11 +96,17 @@ export type CatalogPageQuery = Omit<CatalogScope, "metro"> & {
 
 export interface CatalogPage {
   offers: Offer[];
-  additionalPortions: Offer[];
-  loadedComboFamilies: Array<"stripsy" | "naggetsy">;
+  brands: Array<Omit<Brand, "color"> & { color: string | null }>;
+  additionalOffers: Offer[];
+  loadedPriceSources: string[];
   priceCeiling: number;
   shownCount: number;
   hasMore: boolean;
+}
+
+export interface OfferPriceRangeQuery {
+  budget: number;
+  query?: string | undefined;
 }
 
 export interface CatalogBudgetStats {
@@ -218,6 +226,7 @@ export interface Api {
     metro?: string,
     metroWide?: boolean,
     menuPeriod?: VkusnoMenuPeriod,
+    priceRange?: OfferPriceRangeQuery,
   ): Promise<Offer | null>;
   getMetroCatalog?(): Promise<MetroCatalog>;
   listFavorites(): Promise<FavoriteItem[]>;

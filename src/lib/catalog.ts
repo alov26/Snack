@@ -113,8 +113,17 @@ function compositionKey(composition: readonly string[]) {
 export function groupOffers(
   offers: readonly Offer[],
   distances?: ReadonlyMap<string, number>,
+  mergePrices = false,
 ): Offer[] {
-  const groups = new Map<string, { card: AddressedOffer; compositions: Set<string> }>();
+  const groups = new Map<
+    string,
+    {
+      card: AddressedOffer;
+      ids: Set<string>;
+      addresses: Map<string, OfferAddress>;
+      compositions: Set<string>;
+    }
+  >();
   const cards: Offer[] = [];
 
   for (const offer of offers) {
@@ -153,7 +162,14 @@ export function groupOffers(
         .trim() || null;
     const restrictions = normalize(sharedRestrictions ?? "");
     const composition = compositionKey(offer.composition);
-    const title = normalize(offer.title);
+    // Dodo includes each restaurant's starting price in the imported title.
+    const productTitle =
+      mergePrices && dodoProduct
+        ? offer.title.replace(/\s*·\s*от\s*[\d\s]+₽\s*$/iu, "").trim()
+        : offer.title;
+    const title = normalize(productTitle);
+    // Keep the per-price options and favorite buttons that already exist for these portions.
+    const combinePrices = mergePrices && !getComboPortion(offer, menuFamily);
     const plainCroissant = isSamePlainCroissantCombo(offer, menuFamily, title);
     const comparableComposition = plainCroissant
       ? compositionKey(["круассан", "напиток кафе на выбор"])
@@ -162,7 +178,7 @@ export function groupOffers(
       offer.brand.id,
       offer.city,
       plainCroissant ? "комбо с круассаном · 474 г" : title,
-      offer.price,
+      combinePrices ? null : offer.price,
       plainCroissant
         ? comparableComposition
         : menuFamily
@@ -190,6 +206,7 @@ export function groupOffers(
     const distanceMeters = distances?.get(offer.id);
     const address: OfferAddress = {
       address: location.address,
+      ...(combinePrices ? { price: offer.price } : {}),
       oldPrice: offer.old_price,
       ...(dodoProduct ? { sourceUrl: offer.source_url } : {}),
       ...(distanceMeters !== undefined ? { distanceMeters } : {}),
@@ -197,6 +214,7 @@ export function groupOffers(
       ...(availabilityNotes.length ? { availabilityNotes } : {}),
       ...(variant ? { menuVariants: [variant] } : {}),
     };
+    const addressKey = JSON.stringify([normalize(address.address), address.price]);
     const group = groups.get(key);
 
     if (!group) {
@@ -207,23 +225,35 @@ export function groupOffers(
         addresses: [address],
         relatedOfferIds: [offer.id],
       };
-      groups.set(key, { card: first, compositions: new Set([comparableComposition]) });
+      groups.set(key, {
+        card: first,
+        ids: new Set([offer.id]),
+        addresses: new Map([[addressKey, address]]),
+        compositions: new Set([comparableComposition]),
+      });
       cards.push(first);
       continue;
     }
 
-    const { card, compositions } = group;
-    if (card.relatedOfferIds.includes(offer.id)) continue;
+    const { card, ids, addresses, compositions } = group;
+    if (ids.has(offer.id)) continue;
+    ids.add(offer.id);
     card.relatedOfferIds.push(offer.id);
+    if (combinePrices && offer.price !== card.price) {
+      card.priceRange = {
+        min: Math.min(card.priceRange?.min ?? card.price, offer.price),
+        max: Math.max(card.priceRange?.max ?? card.price, offer.price),
+      };
+      if (dodoProduct) card.title = productTitle;
+    }
     // Оставляем пометку о тестовой сумме, если она есть хотя бы у одного адреса.
     if (menuFamily && restrictions === testComboPriceNote) card.restrictions = sharedRestrictions;
     compositions.add(comparableComposition);
     if (compositions.size > 1) card.menuVariantCount = compositions.size;
 
-    const existingAddress = card.addresses.find(
-      (item) => normalize(item.address) === normalize(address.address),
-    );
+    const existingAddress = addresses.get(addressKey);
     if (!existingAddress) {
+      addresses.set(addressKey, address);
       card.addresses.push(address);
     } else {
       if (
@@ -255,7 +285,7 @@ export function groupOffers(
         existingAddress.menuVariants = [...(existingAddress.menuVariants ?? []), variant];
       }
     }
-    if (card.old_price !== offer.old_price) card.old_price = null;
+    if (card.priceRange || card.old_price !== offer.old_price) card.old_price = null;
     if (offer.checked_at < card.checked_at) card.checked_at = offer.checked_at;
   }
 
@@ -284,11 +314,10 @@ export interface CatalogCard {
   distanceMeters: number | undefined;
 }
 
-export function readComboPortion(
+function getComboPortion(
   offer: Offer,
+  slug?: string,
 ): { family: ComboFamily; quantity: number } | undefined {
-  if (!offer.addresses?.length) return undefined;
-  const slug = getMenuOfferFamily(offer);
   const match = /^(stripsy-(3|5|7)|naggetsy-(6|9))-sht-kombo$/u.exec(slug ?? "");
   if (!match) return undefined;
 
@@ -308,10 +337,15 @@ export function readComboPortion(
   return { family, quantity };
 }
 
+export function readComboPortion(offer: Offer) {
+  return offer.addresses?.length ? getComboPortion(offer, getMenuOfferFamily(offer)) : undefined;
+}
+
 /** Сохраняем точную цену и адреса каждой позиции внутри карточки с порциями. */
 export function buildCatalogCards(
   offers: readonly Offer[],
   distances?: ReadonlyMap<string, number>,
+  mergePrices = false,
 ): CatalogCard[] {
   const cards: CatalogCard[] = [];
   const combos = new Map<
@@ -324,13 +358,16 @@ export function buildCatalogCards(
     }
   >();
 
-  for (const offer of groupOffers(offers)) {
+  for (const offer of groupOffers(offers, undefined, mergePrices)) {
     const distanceMeters = distances
       ? nearestOfferDistance(offer.relatedOfferIds ?? [offer.id], distances)
       : undefined;
     const portion = readComboPortion(offer);
     if (!portion) {
-      cards.push({ offer, addressCount: offer.addresses?.length ?? 0, distanceMeters });
+      const addressCount = offer.priceRange
+        ? new Set(offer.addresses?.map(({ address }) => normalize(address))).size
+        : (offer.addresses?.length ?? 0);
+      cards.push({ offer, addressCount, distanceMeters });
       continue;
     }
 
@@ -379,9 +416,13 @@ export function buildCatalogCards(
 export function getCatalogBudgetStats(
   offers: readonly Offer[],
   menuPeriod: VkusnoMenuPeriod,
+  mergePrices = false,
 ): CatalogBudgetStats {
   const available = offers.filter((offer) => isOfferInVkusnoMenu(offer, menuPeriod));
-  return { count: buildCatalogCards(available).length, dataMode: getOffersDataMode(available) };
+  return {
+    count: buildCatalogCards(available, undefined, mergePrices).length,
+    dataMode: getOffersDataMode(available),
+  };
 }
 
 const dessertStickers = [

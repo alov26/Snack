@@ -78,6 +78,52 @@ describe("groupOffers", () => {
     ]);
   });
 
+  it("shows one Dodo product price range with all addresses in the city catalog", () => {
+    const product = {
+      ...first,
+      brand: { ...first.brand, id: "brand-dodo-pizza" },
+      title: "Пицца и напиток · от 349 ₽",
+      price: 349,
+      composition: ["Пепперони фреш", "Чай"],
+      conditions: "Доставка через сайт «Додо Пиццы». Адрес меню: Москва, улица Первая, 1.",
+      source_url: "https://dodopizza.ru/moscow/first/product/mini-picca-i-napitok",
+    };
+    const higher = {
+      ...product,
+      id: "higher",
+      price: 375,
+      title: "Пицца и напиток · от 375 ₽",
+      conditions: "Доставка через сайт «Додо Пиццы». Адрес меню: Москва, улица Вторая, 2.",
+      source_url: "https://dodopizza.ru/moscow/second/product/mini-picca-i-napitok",
+    };
+    const otherRecipe = { ...higher, id: "recipe", composition: ["Маргарита", "Чай"] };
+    const [card, other] = buildCatalogCards([product, higher, otherRecipe], undefined, true);
+    expect(card).toMatchObject({
+      addressCount: 2,
+      offer: {
+        title: "Пицца и напиток",
+        priceRange: { min: 349, max: 375 },
+        relatedOfferIds: [product.id, higher.id],
+        addresses: [
+          { address: "Москва, улица Первая, 1", price: 349, sourceUrl: product.source_url },
+          { address: "Москва, улица Вторая, 2", price: 375, sourceUrl: higher.source_url },
+        ],
+      },
+    });
+    expect(other?.offer.id).toBe("recipe");
+    const nearby = buildCatalogCards(
+      [product, higher],
+      new Map([
+        [product.id, 200],
+        [higher.id, 450],
+      ]),
+    );
+    expect(nearby.map(({ offer }) => [offer.price, offer.priceRange])).toEqual([
+      [349, undefined],
+      [375, undefined],
+    ]);
+  });
+
   it("combines Dodo delivery menus at the same starting price and keeps every restaurant link", () => {
     const firstMenu: Offer = {
       ...first,

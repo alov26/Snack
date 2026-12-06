@@ -100,6 +100,7 @@ function CatalogPage() {
   const metroData = metroCatalog.data;
   const station = findMetroStation(metroData, search.metro);
   const metroWide = search.metroWide === 1;
+  const mergePrices = !search.metro;
   const hasMetro = Boolean(api.getMetroCatalog);
   const waitingForStation = hasMetro && Boolean(search.metro) && metroCatalog.isPending;
   const stationLoadFailed = hasMetro && Boolean(search.metro) && metroCatalog.isError;
@@ -262,7 +263,7 @@ function CatalogPage() {
   const catalogOffers = useMemo(
     () =>
       usingPagedCatalog
-        ? loadedPage && [...loadedPage.offers, ...loadedPage.additionalPortions]
+        ? loadedPage && [...loadedPage.offers, ...loadedPage.additionalOffers]
         : offers.data,
     [usingPagedCatalog, loadedPage, offers.data],
   );
@@ -284,8 +285,10 @@ function CatalogPage() {
   const queryClient = useQueryClient();
   const unfilteredCount = useMemo(
     () =>
-      hasServerFilters || partialResults ? undefined : buildCatalogCards(availableOffers).length,
-    [availableOffers, hasServerFilters, partialResults],
+      hasServerFilters || partialResults
+        ? undefined
+        : buildCatalogCards(availableOffers, undefined, mergePrices).length,
+    [availableOffers, hasServerFilters, partialResults, mergePrices],
   );
 
   const showMenuPeriod = brands?.some(
@@ -296,15 +299,20 @@ function CatalogPage() {
   );
   const activeFilters = countActiveFilters(filters);
   const visibleOffers = useMemo(
-    () => buildCatalogCards(filterOffers(availableOffers, filters), filters.metro?.distances),
-    [availableOffers, filters],
+    () =>
+      buildCatalogCards(
+        filterOffers(availableOffers, filters),
+        filters.metro?.distances,
+        mergePrices,
+      ),
+    [availableOffers, filters, mergePrices],
   );
   const checkEmptyBudget = resultsReady && hasServerFilters && visibleOffers.length === 0;
   const emptyBudgetCount = useQuery({
     ...catalogBudgetOffersOptions(queryClient, budget),
     enabled: checkEmptyBudget,
     select: (rows) =>
-      checkEmptyBudget ? getCatalogBudgetStats(rows, menuPeriod).count : undefined,
+      checkEmptyBudget ? getCatalogBudgetStats(rows, menuPeriod, mergePrices).count : undefined,
   });
   const budgetResultsCount = hasServerFilters ? emptyBudgetCount.data : unfilteredCount;
   const isEmpty = resultsReady && budgetResultsCount === 0;
@@ -350,10 +358,10 @@ function CatalogPage() {
       const rows = await queryClient.fetchQuery(
         catalogBudgetOffersOptions(queryClient, budget, prefix),
       );
-      const { count, dataMode } = getCatalogBudgetStats(rows, menuPeriod);
+      const { count, dataMode } = getCatalogBudgetStats(rows, menuPeriod, mergePrices);
       const resultsCount = partialResults
         ? activeFilters > 0
-          ? getCatalogBudgetStats(filterOffers(rows, filters), menuPeriod).count
+          ? getCatalogBudgetStats(filterOffers(rows, filters), menuPeriod, mergePrices).count
           : count
         : visibleOffers.length;
       return { budgetCount: count, resultsCount, dataMode };
@@ -415,6 +423,7 @@ function CatalogPage() {
     hasServerFilters,
     loadedPage,
     menuPeriod,
+    mergePrices,
     unfilteredCount,
     budget,
     sort,
@@ -479,7 +488,7 @@ function CatalogPage() {
     );
   };
 
-  const back = { budget, sort, metro: search.metro, metroWide: search.metroWide };
+  const back = { budget, sort, q: search.q, metro: search.metro, metroWide: search.metroWide };
   const expandedRadius = formatDistance(EXPANDED_METRO_RADIUS_METERS);
   const largerChips = copy.catalog.emptyChips.filter((chip) => chip.value > budget);
 

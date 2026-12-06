@@ -1,20 +1,24 @@
 import {
+  buildCatalogCards,
   getCatalogBudgetStats,
   getDodoProductSlug,
   getMenuOfferFamily,
   groupOffers,
+  readComboPortion,
   readOfferAddress,
   resolveOfferEmoji,
 } from "../catalog";
 import { DEFAULT_DATA_MODE, MAX_BUDGET } from "../config";
+import { filterOffers } from "../filters";
 import { todayIso } from "../format";
 import { findMetroStation, getStationOfferDistances } from "../metro";
-import { isOfferInVkusnoMenu } from "../vkusnoMenu";
+import { isOfferInVkusnoMenu, VKUSNO_BRAND_ID } from "../vkusnoMenu";
 import { getSupabaseClient, getSupabaseUserId, supabaseError } from "./supabaseClient";
 import {
   ApiError,
   type Api,
   type Brand,
+  type CatalogScope,
   type FavoriteItem,
   type Offer,
   type SortOrder,
@@ -32,6 +36,8 @@ const PAGE_SIZE = 500;
 const CATALOG_PAGE_SIZE = 1000;
 const CATALOG_PAGE_CONCURRENCY = 6;
 const CHEAPEST_PAGE_SIZE = 100;
+const FIRST_PAGE_START_PRICE = 150;
+const NEXT_PAGE_START_PRICE_STEP = 25;
 // Leave room for the SELECT, price, dates and other filters in the GET URL.
 const METRO_IDS_QUERY_BYTES = 5_500;
 const SESSION_ID_KEY = "perekus.supabase.session_id";
@@ -125,6 +131,21 @@ function activeCatalogQuery(
     .order("id");
 }
 
+function scopedCatalogQuery(
+  maxPrice: number,
+  sort: SortOrder,
+  today: string,
+  { brandIds, hiddenBrandIds }: CatalogScope,
+  count?: "exact",
+) {
+  const query = activeCatalogQuery(maxPrice, sort, today, count);
+  if (brandIds?.length) query.in("brand_id", brandIds);
+  if (hiddenBrandIds?.length) {
+    query.not("brand_id", "in", `(${hiddenBrandIds.map((id) => JSON.stringify(id)).join(",")})`);
+  }
+  return query;
+}
+
 function metroIdBatches(ids: Iterable<string>): string[][] {
   const batches: string[][] = [];
   let batch: string[] = [];
@@ -156,22 +177,20 @@ async function getMetroCatalog() {
   return (await import("./metroCatalog")).metroCatalog;
 }
 
-export const supabaseApi: Api = {
+export const supabaseApi: Api & Required<Pick<Api, "listCatalogPage">> = {
   getMetroCatalog,
 
   async listOffers({ maxPrice, sort, brandIds, hiddenBrandIds, metro }, signal) {
     const today = todayIso();
     const readOffers = (ids?: string[]) =>
       readCatalogPages<OfferRow>((from, to, count) => {
-        const query = activeCatalogQuery(maxPrice, sort, today, count);
-        if (brandIds?.length) query.in("brand_id", brandIds);
-        if (hiddenBrandIds?.length) {
-          query.not(
-            "brand_id",
-            "in",
-            `(${hiddenBrandIds.map((id) => JSON.stringify(id)).join(",")})`,
-          );
-        }
+        const query = scopedCatalogQuery(
+          maxPrice,
+          sort,
+          today,
+          { brandIds, hiddenBrandIds },
+          count,
+        );
         if (ids) query.in("id", ids);
         return (signal ? query.abortSignal(signal) : query)
           .range(from, to)
@@ -195,6 +214,75 @@ export const supabaseApi: Api = {
       (a, b) => (a.price - b.price) * direction || (a.id < b.id ? -1 : Number(a.id > b.id)),
     );
     return rows.map(toOffer);
+  },
+
+  async listCatalogPage({ maxPrice, pageSize, filters, menuPeriod, ...scope }, previous, signal) {
+    const today = todayIso();
+    const offers = [...(previous?.offers ?? [])];
+    const readRange = (minPrice: number, maxPrice: number, families: readonly string[] = []) =>
+      readCatalogPages<OfferRow>((from, to, count) => {
+        const query = scopedCatalogQuery(maxPrice, "price_asc", today, scope, count).gt(
+          "price",
+          minPrice,
+        );
+        if (families.length > 0) {
+          query
+            .eq("brand_id", VKUSNO_BRAND_ID)
+            .or(families.map((family) => `source_url.like.*/${family}-*-sht-kombo*`).join(","));
+        }
+        return (signal ? query.abortSignal(signal) : query)
+          .range(from, to)
+          .overrideTypes<OfferRow[], { merge: false }>();
+      });
+
+    const buildCards = () =>
+      buildCatalogCards(
+        filterOffers(
+          offers.filter((offer) => isOfferInVkusnoMenu(offer, menuPeriod)),
+          filters,
+        ),
+      );
+    const previousCount = previous?.shownCount ?? 0;
+    const targetCount = previousCount + pageSize;
+    let priceCeiling = previous?.priceCeiling ?? -1;
+    let step = previous ? NEXT_PAGE_START_PRICE_STEP : FIRST_PAGE_START_PRICE;
+    let cards = buildCards();
+    while (cards.length < targetCount && priceCeiling < maxPrice) {
+      const nextCeiling = Math.min(maxPrice, Math.max(0, priceCeiling) + step);
+      const rows = await readRange(priceCeiling, nextCeiling);
+      offers.push(...rows.map(toOffer));
+      if (priceCeiling >= 0) step *= 2;
+      priceCeiling = nextCeiling;
+      cards = buildCards();
+    }
+
+    // Same-price address rows are loaded together. Only portions can also have a higher price.
+    const loadedComboFamilies = new Set(previous?.loadedComboFamilies);
+    const additionalPortions = (previous?.additionalPortions ?? []).filter(
+      ({ price }) => price > priceCeiling,
+    );
+    if (priceCeiling < maxPrice) {
+      const families = new Set(
+        cards.slice(previousCount, targetCount).flatMap(({ offer }) => {
+          const portion = readComboPortion(offer);
+          return portion && !loadedComboFamilies.has(portion.family) ? [portion.family] : [];
+        }),
+      );
+      if (families.size > 0) {
+        const variants = await readRange(priceCeiling, maxPrice, [...families]);
+        additionalPortions.push(...variants.map(toOffer));
+        for (const family of families) loadedComboFamilies.add(family);
+      }
+    }
+
+    return {
+      offers,
+      additionalPortions,
+      loadedComboFamilies: [...loadedComboFamilies],
+      priceCeiling,
+      shownCount: Math.min(targetCount, cards.length),
+      hasMore: cards.length > targetCount || priceCeiling < maxPrice,
+    };
   },
 
   async listCatalogBrands(maxPrice, signal) {

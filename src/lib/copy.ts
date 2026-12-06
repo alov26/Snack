@@ -50,6 +50,8 @@ export const copy = {
     },
     found: (count: number, budget: number) =>
       `Нашли ${count} ${plural(count, ["предложение", "предложения", "предложений"])} до ${formatPrice(budget)}`,
+    firstPage: (count: number, budget: number) =>
+      `Первые ${count} ${plural(count, ["предложение", "предложения", "предложений"])} до ${formatPrice(budget)}`,
     loading: "Загружаем акции…",
     sortLabel: "Сортировка",
     sortAsc: "Сначала дешёвые",
@@ -68,6 +70,7 @@ export const copy = {
     cheapest: (price: number) => `Самая дешёвая акция — ${formatPrice(price)}`,
     showUpTo: (price: number) => `Показать до ${formatPrice(price)}`,
     showMore: "Показать ещё",
+    retryMore: "Повторить загрузку",
   },
   filters: {
     title: "Фильтры",

@@ -9,6 +9,7 @@ import { api, type SortOrder } from "@/lib/api";
 import { getMockOffers } from "@/lib/api/mockData";
 import { readCatalogPages, supabaseApi } from "@/lib/api/supabaseApi";
 import * as supabaseClient from "@/lib/api/supabaseClient";
+import { buildCatalogCards } from "@/lib/catalog";
 import { getStationOfferDistances } from "@/lib/metro";
 
 it("reads the whole catalog in order with bounded concurrency and a smaller server limit", async () => {
@@ -115,6 +116,118 @@ it("filters price, selected and hidden brands, and metro IDs on every catalog re
     });
     expect(requestedIds).toHaveLength(expectedIds.size);
     expect(new Set(requestedIds)).toEqual(new Set(expectedIds.keys()));
+  } finally {
+    clientSpy.mockRestore();
+  }
+});
+
+it("widens the price window after grouping and completes portions above the cutoff", async () => {
+  const [sample] = getMockOffers();
+  if (!sample) throw new Error("Missing mock offer");
+  const coffee = {
+    ...sample,
+    id: "coffee-a",
+    title: "Кофе",
+    price: 90,
+    city: "Москва",
+    conditions: "Комбо из меню ROSTIC’S по адресу Москва, улица Первая, 1.",
+    is_demo: false,
+    valid_from: null,
+    valid_to: null,
+  };
+  const anotherCoffee = {
+    ...coffee,
+    id: "coffee-b",
+    conditions: "Комбо из меню ROSTIC’S по адресу Москва, улица Вторая, 2.",
+  };
+  const combo = (quantity: number, price: number) => ({
+    ...coffee,
+    id: `strips-${quantity}`,
+    brand: { ...sample.brand, id: "brand-vkusno-i-tochka" },
+    price,
+    title: `Стрипсы (${quantity} шт.) Комбо · стандартный`,
+    composition: [`Стрипсы (${quantity} шт.)`, "Картофель", "Напиток"],
+    conditions: "Комбо из меню по адресу Москва, улица Первая, 1.",
+    restrictions: null,
+    source_url: `https://vkusnoitochka.ru/menu/kombo-obed_2/stripsy-${quantity}-sht-kombo_2`,
+  });
+  const pie = { ...coffee, id: "pie", title: "Пирожок", price: 310 };
+  const secondPie = { ...pie, id: "pie-b", conditions: anotherCoffee.conditions };
+  const tea = { ...coffee, id: "tea", title: "Чай", price: 325 };
+  const cookie = { ...coffee, id: "cookie", title: "Печенье", price: 325 };
+  const rows = [coffee, anotherCoffee, combo(3, 190), pie, secondPie, cookie, tea, combo(7, 460)];
+  const priceWindows: string[][] = [];
+  const fetch = vi.fn<typeof globalThis.fetch>(async (input) => {
+    const { searchParams } = new URL(input instanceof Request ? input.url : input);
+    const bounds = searchParams.getAll("price");
+    priceWindows.push(bounds);
+    const upperBound = Number(bounds[0]?.split(".")[1]);
+    const lowerBound = Number(bounds[1]?.split(".")[1]);
+    const brand = searchParams.get("brand_id");
+    const matches = rows.filter(
+      ({ price, brand: rowBrand }) =>
+        price > lowerBound && price <= upperBound && (!brand || brand === `eq.${rowBrand.id}`),
+    );
+    return new Response(JSON.stringify(matches), {
+      headers: { "content-range": `0-${matches.length - 1}/${matches.length}` },
+    });
+  });
+  const client = createClient("https://example.com", "test-key", {
+    global: { fetch },
+    auth: { persistSession: false },
+  });
+  const clientSpy = vi.spyOn(supabaseClient, "getSupabaseClient").mockReturnValue(client);
+  try {
+    const params = {
+      maxPrice: 500,
+      pageSize: 2,
+      menuPeriod: "regular" as const,
+      filters: { query: "", categories: [], brands: [], hiddenBrands: [], soon: false },
+    };
+    const page = await supabaseApi.listCatalogPage(params);
+
+    expect(priceWindows).toEqual([
+      ["lte.150", "gt.-1"],
+      ["lte.300", "gt.150"],
+      ["lte.500", "gt.300"],
+    ]);
+    expect(page).toMatchObject({ priceCeiling: 300, shownCount: 2, hasMore: true });
+    const cards = buildCatalogCards([...page.offers, ...page.additionalPortions]);
+    expect(cards).toMatchObject([
+      { offer: { id: "coffee-a" }, addressCount: 2 },
+      {
+        offer: { id: "strips-3" },
+        combo: { portions: [{ quantity: 3 }, { quantity: 7, offers: [{ price: 460 }] }] },
+      },
+    ]);
+
+    const nextPage = await supabaseApi.listCatalogPage(params, page);
+    expect(priceWindows.slice(3)).toEqual([["lte.325", "gt.300"]]);
+    expect(nextPage).toMatchObject({ priceCeiling: 325, shownCount: 4, hasMore: true });
+    expect(
+      buildCatalogCards([...nextPage.offers, ...nextPage.additionalPortions])
+        .slice(0, nextPage.shownCount)
+        .map(({ offer, addressCount }) => [offer.id, addressCount]),
+    ).toEqual([
+      ["coffee-a", 2],
+      ["strips-3", 1],
+      ["pie", 2],
+      ["cookie", 1],
+    ]);
+
+    const lastPage = await supabaseApi.listCatalogPage(params, nextPage);
+    expect(priceWindows.slice(4)).toEqual([
+      ["lte.350", "gt.325"],
+      ["lte.400", "gt.350"],
+      ["lte.500", "gt.400"],
+    ]);
+    expect(lastPage).toMatchObject({
+      priceCeiling: 500,
+      shownCount: 5,
+      hasMore: false,
+      additionalPortions: [],
+    });
+    expect(buildCatalogCards(lastPage.offers)).toEqual(buildCatalogCards(rows));
   } finally {
     clientSpy.mockRestore();
   }

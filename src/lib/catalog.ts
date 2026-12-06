@@ -284,7 +284,9 @@ export interface CatalogCard {
   distanceMeters: number | undefined;
 }
 
-function readComboPortion(offer: Offer): { family: ComboFamily; quantity: number } | undefined {
+export function readComboPortion(
+  offer: Offer,
+): { family: ComboFamily; quantity: number } | undefined {
   if (!offer.addresses?.length) return undefined;
   const slug = getMenuOfferFamily(offer);
   const match = /^(stripsy-(3|5|7)|naggetsy-(6|9))-sht-kombo$/u.exec(slug ?? "");

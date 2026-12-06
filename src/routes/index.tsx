@@ -15,6 +15,7 @@ import {
   catalogBudgetStatsOptions,
   useCatalogBrands,
   useCheapestOfferPrice,
+  useCatalogPages,
   useOffers,
 } from "@/hooks/useOffers";
 import { useVkusnoMenuPeriod } from "@/hooks/useVkusnoMenuPeriod";
@@ -173,7 +174,7 @@ function CatalogPage() {
       heading.focus({ preventScroll: true });
       heading.scrollIntoView({ behavior: reduced ? "auto" : "smooth", block: "start" });
     }
-    if (typed !== budget) apply(typed, sort);
+    if (typed !== budget || usingPagedCatalog) apply(typed, sort);
     else if (!waitingForStation && !stationLoadFailed && !waitingForBrands && !brandLoadFailed) {
       void offers.refetch();
     }
@@ -235,6 +236,19 @@ function CatalogPage() {
   const hasServerFilters = Boolean(station || brandIds?.length || hiddenBrandIds?.length);
   const waitingForFilters = waitingForStation || waitingForBrands;
   const filterLoadFailed = stationLoadFailed || brandLoadFailed;
+  const resultsKey = `${search.sid ?? ""}:${menuPeriod}`;
+  const [expandedResults, setExpandedResults] = useState<{ key: string; limit: number }>();
+  const cardLimit = expandedResults?.key === resultsKey ? expandedResults.limit : CARDS_PER_BATCH;
+  const canLoadOffers = isValid && isSettled && !waitingForFilters && !filterLoadFailed;
+  const wantsPagedCatalog = Boolean(api.listCatalogPage && !search.metro && sort === "price_asc");
+  const catalogPages = useCatalogPages(
+    { maxPrice: budget, pageSize: CARDS_PER_BATCH, menuPeriod, filters, brandIds, hiddenBrandIds },
+    search.sid,
+    canLoadOffers && wantsPagedCatalog,
+  );
+  const loadedPage = catalogPages.data?.pages[0];
+  const usingPagedCatalog =
+    wantsPagedCatalog && (!catalogPages.isError || loadedPage !== undefined);
   const offers = useOffers(
     {
       maxPrice: budget,
@@ -243,23 +257,40 @@ function CatalogPage() {
       hiddenBrandIds,
       metro: station ? { stationId: station.id, expanded: metroWide } : undefined,
     },
-    isValid && isSettled && !waitingForFilters && !filterLoadFailed,
+    canLoadOffers && !usingPagedCatalog,
   );
+  const catalogOffers = useMemo(
+    () =>
+      usingPagedCatalog
+        ? loadedPage && [...loadedPage.offers, ...loadedPage.additionalPortions]
+        : offers.data,
+    [usingPagedCatalog, loadedPage, offers.data],
+  );
+  const partialResults =
+    usingPagedCatalog && loadedPage !== undefined && loadedPage.priceCeiling < budget;
+  const cardsToShow = usingPagedCatalog ? (loadedPage?.shownCount ?? CARDS_PER_BATCH) : cardLimit;
   const availableOffers = useMemo(
-    () => (offers.data ?? []).filter((offer) => isOfferInVkusnoMenu(offer, menuPeriod)),
-    [offers.data, menuPeriod],
+    () => (catalogOffers ?? []).filter((offer) => isOfferInVkusnoMenu(offer, menuPeriod)),
+    [catalogOffers, menuPeriod],
   );
-  const isStale = isValid && (!isSettled || offers.isPlaceholderData || waitingForFilters);
-  const resultsReady = offers.isSuccess && !isStale && isValid && !filterLoadFailed;
+  const isStale =
+    isValid &&
+    (!isSettled || (!usingPagedCatalog && offers.isPlaceholderData) || waitingForFilters);
+  const resultsReady =
+    (usingPagedCatalog ? loadedPage !== undefined : offers.isSuccess) &&
+    !isStale &&
+    isValid &&
+    !filterLoadFailed;
   // Аналитике нужен полный счётчик по бюджету. Эта загрузка начинается после карточек.
   const queryClient = useQueryClient();
   const budgetStats = useQuery({
     ...catalogBudgetStatsOptions(queryClient, budget, menuPeriod),
-    enabled: hasServerFilters && resultsReady,
+    enabled: hasServerFilters && resultsReady && !usingPagedCatalog,
   });
   const unfilteredCount = useMemo(
-    () => (hasServerFilters ? undefined : buildCatalogCards(availableOffers).length),
-    [availableOffers, hasServerFilters],
+    () =>
+      hasServerFilters || partialResults ? undefined : buildCatalogCards(availableOffers).length,
+    [availableOffers, hasServerFilters, partialResults],
   );
   const budgetResultsCount = hasServerFilters ? budgetStats.data?.count : unfilteredCount;
   const isEmpty = resultsReady && budgetResultsCount === 0;
@@ -277,9 +308,6 @@ function CatalogPage() {
     () => buildCatalogCards(filterOffers(availableOffers, filters), filters.metro?.distances),
     [availableOffers, filters],
   );
-  const resultsKey = `${search.sid ?? ""}:${menuPeriod}`;
-  const [expandedResults, setExpandedResults] = useState<{ key: string; limit: number }>();
-  const cardLimit = expandedResults?.key === resultsKey ? expandedResults.limit : CARDS_PER_BATCH;
   const activeFilterDetails = useMemo(() => describeActiveFilters(filters), [filters]);
   const visibleDataMode = getOffersDataMode(availableOffers);
 
@@ -301,7 +329,7 @@ function CatalogPage() {
   const lastSearch = useRef<string | null>(null);
   useEffect(() => {
     const searchId = search.sid;
-    if (!resultsReady || !searchId || lastSearch.current === searchId) return;
+    if (!resultsReady || usingPagedCatalog || !searchId || lastSearch.current === searchId) return;
     const completedKey = `perekus.search_completed.${searchId}`;
     if (window.sessionStorage.getItem(completedKey) === "true") return;
     lastSearch.current = searchId;
@@ -359,6 +387,7 @@ function CatalogPage() {
     }
   }, [
     resultsReady,
+    usingPagedCatalog,
     search.sid,
     queryClient,
     hasServerFilters,
@@ -514,9 +543,12 @@ function CatalogPage() {
             ref={resultsHeading}
             tabIndex={-1}
             className="scroll-mt-4 font-display text-xl leading-snug font-bold"
+            data-price-ceiling={usingPagedCatalog ? loadedPage?.priceCeiling : undefined}
           >
             {resultsReady
-              ? copy.catalog.found(visibleOffers.length, budget)
+              ? partialResults
+                ? copy.catalog.firstPage(cardsToShow, budget)
+                : copy.catalog.found(visibleOffers.length, budget)
               : copy.catalog.resultsTitle}
           </h2>
           <SortToggle value={sort} onChange={(next) => apply(budget, next)} />
@@ -552,7 +584,7 @@ function CatalogPage() {
           {isStale ? copy.catalog.loading : ""}
         </span>
 
-        {offers.isError ? (
+        {!usingPagedCatalog && offers.isError ? (
           <ErrorState title={copy.catalog.errorTitle} onRetry={() => void offers.refetch()} />
         ) : stationLoadFailed ? (
           <ErrorState title={copy.metro.error} onRetry={() => void metroCatalog.refetch()} />
@@ -561,7 +593,7 @@ function CatalogPage() {
             title={copy.catalog.errorTitle}
             onRetry={() => void catalogBrands.refetch()}
           />
-        ) : offers.data === undefined || waitingForFilters ? (
+        ) : catalogOffers === undefined || waitingForFilters ? (
           <OfferGridSkeleton label={copy.catalog.loading} />
         ) : isEmpty ? (
           <div className={cn("transition-opacity", isStale && "opacity-50")}>
@@ -615,7 +647,7 @@ function CatalogPage() {
               )}
             >
               {visibleOffers
-                .slice(0, cardLimit)
+                .slice(0, cardsToShow)
                 .map(({ offer, combo, addressCount, distanceMeters }, index) => (
                   <li key={offer.id}>
                     <OfferCard
@@ -631,16 +663,26 @@ function CatalogPage() {
                   </li>
                 ))}
             </ul>
-            {visibleOffers.length > cardLimit && !isStale ? (
+            {(usingPagedCatalog ? catalogPages.hasNextPage : visibleOffers.length > cardsToShow) &&
+            !isStale ? (
               <Button
                 type="button"
                 variant="outline"
                 className="self-center"
-                onClick={() =>
-                  setExpandedResults({ key: resultsKey, limit: cardLimit + CARDS_PER_BATCH })
-                }
+                disabled={usingPagedCatalog && catalogPages.isFetching}
+                onClick={() => {
+                  if (usingPagedCatalog) {
+                    void catalogPages.fetchNextPage({ cancelRefetch: false });
+                  } else {
+                    setExpandedResults({ key: resultsKey, limit: cardsToShow + CARDS_PER_BATCH });
+                  }
+                }}
               >
-                {copy.catalog.showMore}
+                {usingPagedCatalog && catalogPages.isFetchingNextPage
+                  ? copy.catalog.loading
+                  : usingPagedCatalog && catalogPages.isFetchNextPageError
+                    ? copy.catalog.retryMore
+                    : copy.catalog.showMore}
               </Button>
             ) : null}
           </>

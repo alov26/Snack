@@ -1,3 +1,4 @@
+import type { OfferFilters } from "../filters";
 import type { VkusnoMenuPeriod } from "../vkusnoMenu";
 
 export type Channel = "in_restaurant" | "app" | "delivery" | "takeaway";
@@ -83,6 +84,22 @@ export interface CatalogScope {
 }
 
 export type CatalogOffersQuery = CatalogScope & { maxPrice: number; sort: SortOrder };
+
+export type CatalogPageQuery = Omit<CatalogScope, "metro"> & {
+  maxPrice: number;
+  pageSize: number;
+  menuPeriod: VkusnoMenuPeriod;
+  filters: Omit<OfferFilters, "metro">;
+};
+
+export interface CatalogPage {
+  offers: Offer[];
+  additionalPortions: Offer[];
+  loadedComboFamilies: Array<"stripsy" | "naggetsy">;
+  priceCeiling: number;
+  shownCount: number;
+  hasMore: boolean;
+}
 
 export interface CatalogBudgetStats {
   count: number;
@@ -180,6 +197,11 @@ export class ApiError extends Error {
 export interface Api {
   /** Только действующие предложения (valid_to не в прошлом). */
   listOffers(p: CatalogOffersQuery, signal?: AbortSignal): Promise<Offer[]>;
+  listCatalogPage?(
+    p: CatalogPageQuery,
+    previousPage?: CatalogPage,
+    signal?: AbortSignal,
+  ): Promise<CatalogPage>;
   listCatalogBrands(maxPrice: number, signal?: AbortSignal): Promise<Brand[]>;
   getCatalogBudgetStats(
     maxPrice: number,

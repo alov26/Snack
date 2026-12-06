@@ -10,9 +10,13 @@ import { analyticsApi } from "./analyticsApi";
  */
 const apiMode = import.meta.env.VITE_API_MODE;
 const useMockApi = import.meta.env.DEV && apiMode !== "supabase";
+const usePagedCatalog =
+  import.meta.env.DEV && import.meta.env["VITE_CATALOG_FIRST_PAGE"] === "true" && !useMockApi;
+const { listCatalogPage, ...supabase } = supabaseApi;
 
 export const api: Api & typeof analyticsApi = {
-  ...(useMockApi ? mockApi : supabaseApi),
+  ...(useMockApi ? mockApi : supabase),
+  ...(usePagedCatalog ? { listCatalogPage, trackEvent: async () => {} } : {}),
   ...analyticsApi,
 };
 
@@ -32,12 +36,14 @@ export type {
   Brand,
   CatalogDataMode,
   CatalogOffersQuery,
+  CatalogPageQuery,
   CatalogScope,
   Category,
   Channel,
   EventName,
   EventParams,
   FavoriteItem,
+  CatalogPage,
   MetroCatalog,
   MetroStation,
   Offer,

@@ -11,7 +11,8 @@ interface FavoriteButtonProps {
   searchId?: string | undefined;
   /** toggle — «В избранное» / «Сохранено»; remove — «Убрать» на странице избранного. */
   mode?: "toggle" | "remove";
-  size?: "sm" | "default";
+  size?: "sm" | "default" | "icon";
+  description?: string;
   className?: string;
 }
 
@@ -20,6 +21,7 @@ export function FavoriteButton({
   searchId,
   mode = "toggle",
   size = "sm",
+  description,
   className,
 }: FavoriteButtonProps) {
   const favorite = useFavoriteToggle(offer, searchId);
@@ -50,6 +52,8 @@ export function FavoriteButton({
       size={size}
       className={className}
       aria-pressed={favorite.isSaved}
+      aria-label={description ? copy.card.favoriteWithDescription(label, description) : undefined}
+      title={size === "icon" ? label : undefined}
       disabled={favorite.isPending}
       onClick={favorite.toggle}
     >
@@ -60,7 +64,7 @@ export function FavoriteButton({
       ) : (
         <Heart {...iconProps} />
       )}
-      {label}
+      {size === "icon" ? <span className="sr-only">{label}</span> : label}
     </Button>
   );
 }

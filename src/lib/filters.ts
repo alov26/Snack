@@ -19,6 +19,7 @@ export interface OfferFilters {
   brands: readonly string[];
   hiddenBrands: readonly string[];
   soon: boolean;
+  metro?: { id: string; distances: ReadonlyMap<string, number> } | undefined;
 }
 
 /** «a,b , a» -> ["a", "b"] */
@@ -64,6 +65,7 @@ export function filterOffers(
 ): Offer[] {
   const query = normalize(filters.query);
   return offers.filter((offer) => {
+    if (filters.metro && !filters.metro.distances.has(offer.id)) return false;
     const slug = brandSlug(offer.brand);
     if (filters.hiddenBrands.includes(slug)) return false;
     if (filters.brands.length > 0 && !filters.brands.includes(slug)) return false;
@@ -92,6 +94,7 @@ export function countActiveFilters(filters: OfferFilters): number {
     filters.categories.length +
     filters.brands.length +
     filters.hiddenBrands.length +
-    (filters.soon ? 1 : 0)
+    (filters.soon ? 1 : 0) +
+    Number(Boolean(filters.metro))
   );
 }

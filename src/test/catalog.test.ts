@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
 
 import type { Offer } from "@/lib/api";
-import { allDemo } from "@/lib/catalog";
+import { allDemo, buildCatalogCards, groupOffers, resolveOfferEmoji } from "@/lib/catalog";
 import { isCityKnown } from "@/lib/config";
+import { filterOffers } from "@/lib/filters";
 
 const offer = (is_demo: boolean) => ({ is_demo }) as Offer;
 
@@ -11,6 +12,346 @@ describe("allDemo", () => {
     expect(allDemo([offer(true), offer(true)])).toBe(true);
     expect(allDemo([offer(true), offer(false)])).toBe(false);
     expect(allDemo([])).toBe(false);
+  });
+});
+
+describe("groupOffers", () => {
+  const first: Offer = {
+    id: "first",
+    brand: { id: "rostics", name: "ROSTIC’S", logo_url: null, official_url: "https://rostics.ru" },
+    title: "Кофе с пирожком",
+    price: 133,
+    old_price: 150,
+    composition: ["Пирожок", "Кофе"],
+    conditions:
+      "Комбо из меню. Выберите ресторан ROSTIC’S по адресу 119334, Москва, улица Первая, 1 в приложении.",
+    restrictions: "Предложение в ресторане.",
+    city: "Москва",
+    channels: ["app"],
+    categories: ["drinks", "combo"],
+    emoji: "☕🥧",
+    valid_from: null,
+    valid_to: null,
+    source_url: "https://rostics.ru/product/123",
+    checked_at: "2026-12-06",
+    is_demo: false,
+  };
+  const second: Offer = {
+    ...first,
+    id: "second",
+    conditions:
+      "Комбо из меню. Выберите ресторан ROSTIC’S по адресу г. Москва, улица Вторая, 2 в приложении.",
+  };
+
+  it("keeps one card for the same current price and lists every distinct address", () => {
+    const third = { ...second, id: "third", price: 145 };
+    const repeatedAddress = { ...second, id: "repeated" };
+    const result = groupOffers([first, { ...second, old_price: 160 }, repeatedAddress, third]);
+
+    expect(result).toHaveLength(2);
+    expect(result[0]).toMatchObject({
+      id: "first",
+      conditions: "Комбо из меню. Выберите ресторан ROSTIC’S в приложении.",
+      old_price: null,
+      addresses: [
+        { address: "Москва, улица Первая, 1", oldPrice: 150 },
+        { address: "Москва, улица Вторая, 2", oldPrice: 160 },
+      ],
+      relatedOfferIds: ["first", "second", "repeated"],
+    });
+    expect(result[1]?.price).toBe(145);
+    expect(first.old_price).toBe(150);
+  });
+
+  it("only groups addresses within the selected station's reach", () => {
+    const nearby = filterOffers([first, second], {
+      query: "",
+      categories: [],
+      brands: [],
+      hiddenBrands: [],
+      soon: false,
+      metro: { id: "6.126", distances: new Map([[second.id, 52]]) },
+    });
+
+    expect(groupOffers(nearby)).toMatchObject([
+      { id: second.id, addresses: [{ address: "Москва, улица Вторая, 2" }] },
+    ]);
+  });
+
+  it("shows the distance per address and lists the nearest address first", () => {
+    const duplicate = { ...first, id: "duplicate" };
+    const distances = new Map([
+      [first.id, 1300],
+      [second.id, 577],
+      [duplicate.id, 1200],
+    ]);
+
+    expect(groupOffers([first, second, duplicate], distances)[0]?.addresses).toMatchObject([
+      { address: "Москва, улица Вторая, 2", distanceMeters: 577 },
+      { address: "Москва, улица Первая, 1", distanceMeters: 1200 },
+    ]);
+    expect(groupOffers([first, second])[0]?.addresses?.[0]?.distanceMeters).toBeUndefined();
+  });
+
+  it.each([
+    { composition: ["Пирожок", "Чай"] },
+    { channels: ["in_restaurant"] satisfies Offer["channels"] },
+    { valid_to: "2026-12-07" },
+    { restrictions: "Только в часы завтрака." },
+    { source_url: "https://rostics.ru/product/456" },
+    { conditions: "Выберите купон 1234 в ROSTIC’S по адресу Москва, улица Вторая, 2." },
+    { conditions: "Комбо из меню для доставки. Проверьте цену по адресу Москва, улица Вторая, 2." },
+    { is_demo: true },
+  ])("keeps separate offers when the entries differ by %j", (changes) => {
+    expect(groupOffers([first, { ...second, ...changes }])).toHaveLength(2);
+  });
+
+  it("keeps different coupon codes separate", () => {
+    const coupons = [first, second].map((item, index) => ({
+      ...item,
+      conditions: `Выберите купон ${index + 1} в приложении ROSTIC’S по адресу Москва, улица Садовая, ${index + 1}.`,
+    }));
+    expect(groupOffers(coupons)).toHaveLength(2);
+  });
+
+  it("combines the same coupon across releases with equivalent availability notes", () => {
+    const legacy = {
+      ...first,
+      conditions:
+        "Выберите купон 8376 в приложении ROSTIC’S для ресторана по адресу Москва, проезд Первый, 1.",
+      restrictions:
+        "Цена для указанного ресторана. Сроки начала и окончания не опубликованы. Доступность уточняйте перед заказом.",
+    };
+    const current = {
+      ...second,
+      conditions: "Выберите купон 8376 в приложении ROSTIC’S по адресу Москва, проезд Второй, 2.",
+      restrictions: "Даты действия не опубликованы. Доступность и цену проверьте при заказе.",
+    };
+
+    expect(groupOffers([legacy, current])).toHaveLength(1);
+    expect(
+      groupOffers([legacy, { ...current, restrictions: "Только в будние дни." }]),
+    ).toHaveLength(2);
+  });
+
+  it("combines the same menu item while preserving restaurant-specific hours", () => {
+    const brand = { ...first.brand, id: "brand-vkusno-i-tochka" };
+    const common = "Тестовая сумма для указанного варианта.";
+    const early = "Публикуется для меню завтрака (05:00—10:00).";
+    const late = "Публикуется для меню завтрака (07:00—10:00).";
+    const evening = "Публикуется для меню основного меню (10:00—22:00).";
+    const firstMenu = {
+      ...first,
+      brand,
+      conditions: "Комбо из меню предприятия по адресу Москва, улица Первая, 1.",
+      restrictions: `${common} ${early}`,
+    };
+    const secondMenu = {
+      ...second,
+      brand,
+      conditions: "Комбо из меню предприятия по адресу Москва, улица Вторая, 2.",
+      restrictions: `${common} ${late}`,
+    };
+
+    const result = groupOffers([
+      firstMenu,
+      secondMenu,
+      { ...firstMenu, id: "third", restrictions: `${common} ${evening}` },
+    ]);
+    expect(result).toHaveLength(1);
+    expect(result[0]?.restrictions).toBe(common);
+    expect(result[0]?.addresses).toMatchObject([
+      { address: "Москва, улица Первая, 1", menuAvailability: [early, evening] },
+      { address: "Москва, улица Вторая, 2", menuAvailability: [late] },
+    ]);
+    expect(
+      groupOffers([firstMenu, { ...secondMenu, restrictions: `Только в приложении. ${late}` }]),
+    ).toHaveLength(2);
+  });
+
+  it("lists breakfast and regular variants under one priced card for the same combo", () => {
+    const menuUrl = "https://vkusnoitochka.ru/menu/kombo-obed_2/stripsy-7-sht-kombo";
+    const standard: Offer = {
+      ...first,
+      brand: { ...first.brand, id: "brand-vkusno-i-tochka" },
+      title: "Стрипсы (7 шт.) Комбо · стандартный",
+      price: 539,
+      composition: ["Стрипсы (7 шт.)", "Картофель на выбор", "Напиток на выбор"],
+      conditions: "Комбо из меню предприятия по адресу Москва, улица Первая, 1.",
+      restrictions: "Публикуется для меню основного меню (10:00—00:00).",
+      source_url: `${menuUrl}_1`,
+    };
+    const breakfast: Offer = {
+      ...standard,
+      id: "breakfast",
+      composition: ["Стрипсы (7 шт.)", "Средний картофель фри", "Напиток на выбор"],
+      restrictions: "Публикуется для меню завтрака (05:00—10:00).",
+      source_url: `${menuUrl}_3`,
+    };
+
+    const result = groupOffers([standard, breakfast]);
+    expect(result).toHaveLength(1);
+    expect(result[0]).toMatchObject({
+      price: 539,
+      menuVariantCount: 2,
+      addresses: [
+        {
+          address: "Москва, улица Первая, 1",
+          menuVariants: [
+            { composition: standard.composition, sourceUrl: standard.source_url },
+            { composition: breakfast.composition, sourceUrl: breakfast.source_url },
+          ],
+        },
+      ],
+    });
+    expect(groupOffers([standard, { ...breakfast, price: 559 }])).toHaveLength(2);
+    expect(
+      groupOffers([standard, { ...breakfast, composition: ["Крылышки", "Средний картофель фри"] }]),
+    ).toHaveLength(2);
+  });
+
+  function portionOffer(
+    item: "Стрипсы" | "Наггетсы",
+    quantity: number,
+    price: number,
+    street = "улица Первая, 1",
+  ): Offer {
+    const slug = item === "Стрипсы" ? "stripsy" : "naggetsy";
+    const main = `${item} (${quantity} шт.)`;
+    return {
+      ...first,
+      id: `${slug}-${quantity}-${price}-${street}`,
+      brand: { ...first.brand, id: "brand-vkusno-i-tochka" },
+      title: `${main} Комбо · стандартный`,
+      composition: [main, "Картофель на выбор", "Напиток на выбор"],
+      conditions: `Комбо из меню предприятия по адресу Москва, ${street}.`,
+      source_url: `https://vkusnoitochka.ru/menu/kombo-obed_2/${slug}-${quantity}-sht-kombo_1`,
+      price,
+      old_price: null,
+    };
+  }
+
+  it("groups portions by combo with each exact price and its own addresses", () => {
+    const strips3 = portionOffer("Стрипсы", 3, 371);
+    const cheaper3 = portionOffer("Стрипсы", 3, 369);
+    const strips5 = portionOffer("Стрипсы", 5, 505, "улица Вторая, 2");
+    const strips7 = portionOffer("Стрипсы", 7, 539);
+    const secondAddress7 = portionOffer("Стрипсы", 7, 539, "улица Вторая, 2");
+    const nuggets6 = portionOffer("Наггетсы", 6, 303);
+    const nuggets9 = portionOffer("Наггетсы", 9, 345);
+    const result = buildCatalogCards(
+      [strips7, secondAddress7, strips5, strips3, cheaper3, nuggets9, nuggets6],
+      new Map([
+        [strips7.id, 577],
+        [secondAddress7.id, 1200],
+        [cheaper3.id, 480],
+      ]),
+    );
+
+    expect(result).toMatchObject([
+      {
+        offer: { id: strips7.id },
+        addressCount: 2,
+        distanceMeters: 480,
+        combo: {
+          family: "stripsy",
+          portions: [
+            { quantity: 3, offers: [{ price: 369 }, { price: 371 }] },
+            { quantity: 5, offers: [{ price: 505 }] },
+            {
+              quantity: 7,
+              offers: [
+                {
+                  price: 539,
+                  relatedOfferIds: [strips7.id, secondAddress7.id],
+                  addresses: [
+                    { address: "Москва, улица Первая, 1" },
+                    { address: "Москва, улица Вторая, 2" },
+                  ],
+                },
+              ],
+            },
+          ],
+        },
+      },
+      {
+        combo: {
+          family: "naggetsy",
+          portions: [
+            { quantity: 6, offers: [{ price: 303 }] },
+            { quantity: 9, offers: [{ price: 345 }] },
+          ],
+        },
+      },
+    ]);
+  });
+
+  it("uses only filtered offers and keeps a lone portion or a different menu separate", () => {
+    const strips3 = portionOffer("Стрипсы", 3, 371);
+    const strips5 = portionOffer("Стрипсы", 5, 505);
+    const strips7 = portionOffer("Стрипсы", 7, 539);
+    const metro = { id: "5.104", distances: new Map([[strips3.id, 577]]) };
+    const nearby = filterOffers([strips3, strips5, strips7], {
+      query: "",
+      brands: [],
+      hiddenBrands: [],
+      categories: [],
+      soon: false,
+      metro,
+    });
+
+    expect(buildCatalogCards(nearby, metro.distances)).toEqual([
+      { offer: expect.objectContaining({ id: strips3.id }), addressCount: 1, distanceMeters: 577 },
+    ]);
+    expect(
+      buildCatalogCards([
+        strips3,
+        { ...strips5, restrictions: "Только в приложении." },
+        { ...strips7, brand: first.brand },
+      ]).map(({ combo }) => combo),
+    ).toEqual([undefined, undefined, undefined]);
+  });
+});
+
+describe("resolveOfferEmoji", () => {
+  it.each([
+    ["2 рожка", "🥤", "🍦"],
+    ["2 Мороженых с топпингом", "🥤", "🍦"],
+    ["Кофе с пирожком", "🥤", "☕🥧"],
+    ["Кофе c сиропом", "🥤", "☕"],
+    ["Комбо с Классическим чизкейком · 525 г", "🥤", "🍰"],
+    ["Комбо с Круассаном · 474 г", "🥤", "🥐"],
+    ["Комбо Кофе с круассаном", "🍗", "☕🥐"],
+    ["2 Молочных Шейка", "🥤", "🥤"],
+    ["Комбо Кофе с Чикенбургером", "🍔", "🍔"],
+    ["Пара со скидкой", null, null],
+  ])("uses the right sticker for %s", (title, emoji, expected) => {
+    expect(resolveOfferEmoji({ title, emoji, composition: [], is_demo: false })).toBe(expected);
+  });
+
+  it.each([
+    ["Чизбургер комбо", ["Чизбургер", "2 картофеля фри"], "🍔🥤", "🍔🍟"],
+    ["Наггетсы и снэк", ["Наггетсы", "Малый картофель фри"], "🍗", "🍗🍟"],
+    ["Снэк и напиток", ["Баскет Фри", "Напиток на выбор"], "🥤", "🍟🥤"],
+    ["Терияки ролл и картошка", ["Ролл с креветками", "Картофель фри"], "🌯", "🦐🍟"],
+    ["Шримп Ролл Комбо", ["Картофель на выбор"], "🌯", "🌯🦐"],
+    ["Сакура сет", ["Калифорния Креветка"], "🍣", "🍣🦐"],
+    ["Комбо с печеньем", ["Печенье", "Капучино"], "🥤", "☕🍪"],
+    ["Комбо к завтраку", ["Чизкейк", "Латте"], "🍰", "☕🍰"],
+    ["Комбо с печеньем", ["Печенье", "Напиток Кафе на выбор"], "🥤", "🍪🥤"],
+    ["Десерт Тирамису", ["Бисквит с кофейной пропиткой"], "🍰", "🍰"],
+    ["Бургер-комбо", ["Картофель по-деревенски", "Лук фри"], "🍔", "🍔"],
+  ])(
+    "shows the relevant items from the composition of %s",
+    (title, composition, emoji, expected) => {
+      expect(resolveOfferEmoji({ title, emoji, composition, is_demo: false })).toBe(expected);
+    },
+  );
+
+  it("keeps the sticker on demo records", () => {
+    expect(
+      resolveOfferEmoji({ title: "2 Рожка", emoji: "🥤", composition: [], is_demo: true }),
+    ).toBe("🥤");
   });
 });
 

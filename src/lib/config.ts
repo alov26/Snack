@@ -28,4 +28,5 @@ export const MIN_BUDGET = 1;
 export const MAX_BUDGET = 10000;
 export const BUDGET_CHIPS = [150, 300, 500, 1000] as const;
 export const DEBOUNCE_MS = 500;
+export const EXPANDED_METRO_RADIUS_METERS = 2000;
 export const ENDING_SOON_DAYS = 3;

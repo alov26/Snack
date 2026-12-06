@@ -1,6 +1,328 @@
-import type { Offer } from "./api";
+import type { Offer, OfferAddress } from "./api";
+import { nearestOfferDistance } from "./metro";
+import { menuAvailabilityNote, VKUSNO_BRAND_ID } from "./vkusnoMenu";
 
 /** Вся выдача учебная: бейдж на карточках заменяется одним баннером над подборкой. */
 export function allDemo(offers: readonly Offer[]): boolean {
   return offers.length > 0 && offers.every((offer) => offer.is_demo);
+}
+
+function normalize(text: string) {
+  return text.trim().toLowerCase().replace(/\s+/gu, " ").replaceAll("ё", "е");
+}
+
+// Адрес в проверенных форматах импорта расположен в конце текста условий.
+const addressCondition =
+  /^(?<conditions>(?:Комбо из меню|Выберите купон)[^\n]*?)\s+по адресу\s+(?<address>[^\n]+?)(?<suffix>\s+в приложении)?\.$/iu;
+
+export function readOfferAddress(offer: Offer) {
+  if (offer.is_demo || !offer.city) return null;
+
+  const match = addressCondition.exec(offer.conditions.trim())?.groups;
+  const { address, conditions, suffix } = match ?? {};
+  if (!address || !conditions) return null;
+
+  const location = address.replace(/^(?:\d{6},\s*)?(?:г\.\s*)?/iu, "").trim();
+  if (!normalize(location).startsWith(`${normalize(offer.city)},`)) return null;
+
+  return { address: location, conditions: `${conditions}${suffix ?? ""}.` };
+}
+
+type AddressedOffer = Offer & Required<Pick<Offer, "addresses" | "relatedOfferIds">>;
+
+// Эти тексты в разных выпусках описывают купон без опубликованного срока.
+const couponAvailabilityNotes = new Set([
+  "цена для указанного ресторана. сроки начала и окончания не опубликованы. доступность уточняйте перед заказом.",
+  "цена проверена для указанного ресторана. срок в списке купонов не опубликован. доступность уточняйте перед заказом.",
+  "даты действия не опубликованы. доступность и цену проверьте при заказе.",
+]);
+
+export function getMenuOfferFamily(offer: Offer): string | undefined {
+  if (offer.brand.id !== VKUSNO_BRAND_ID || !offer.composition[0]) return undefined;
+
+  // Публикации одного комбо для разных меню отличаются числовым суффиксом URL.
+  return /^https:\/\/(?:www\.)?vkusnoitochka\.ru\/menu\/kombo-obed_2\/([a-z0-9-]+)(?:_\d+)?\/?$/iu.exec(
+    offer.source_url,
+  )?.[1];
+}
+
+function compositionKey(composition: readonly string[]) {
+  return JSON.stringify(composition.map(normalize).sort());
+}
+
+export function groupOffers(
+  offers: readonly Offer[],
+  distances?: ReadonlyMap<string, number>,
+): Offer[] {
+  const groups = new Map<string, { card: AddressedOffer; compositions: Set<string> }>();
+  const cards: Offer[] = [];
+
+  for (const offer of offers) {
+    const location = readOfferAddress(offer);
+    if (!location) {
+      cards.push(offer);
+      continue;
+    }
+
+    const conditions = normalize(location.conditions);
+    const coupon = conditions.startsWith("выберите купон ");
+    const menuNote =
+      offer.brand.id === VKUSNO_BRAND_ID
+        ? (offer.restrictions ?? "").match(menuAvailabilityNote)
+        : null;
+    const menuAvailability = menuNote?.[1];
+    const sharedRestrictions = menuNote
+      ? offer.restrictions?.slice(0, menuNote.index).trim() || null
+      : offer.restrictions;
+    const restrictions = normalize(sharedRestrictions ?? "");
+    const menuFamily = getMenuOfferFamily(offer);
+    const composition = compositionKey(offer.composition);
+    const key = JSON.stringify([
+      offer.brand.id,
+      offer.city,
+      normalize(offer.title),
+      offer.price,
+      menuFamily ? normalize(offer.composition[0] ?? "") : composition,
+      [...offer.channels].sort(),
+      [...offer.categories].sort(),
+      offer.valid_from,
+      offer.valid_to,
+      coupon ? conditions.replace(/ для ресторана\.$/u, ".") : conditions,
+      coupon && couponAvailabilityNotes.has(restrictions)
+        ? "даты действия не опубликованы"
+        : restrictions,
+      menuFamily ?? offer.source_url,
+    ]);
+    const variant = menuFamily
+      ? {
+          composition: offer.composition,
+          sourceUrl: offer.source_url,
+          availability: menuAvailability ?? null,
+        }
+      : undefined;
+    const distanceMeters = distances?.get(offer.id);
+    const address: OfferAddress = {
+      address: location.address,
+      oldPrice: offer.old_price,
+      ...(distanceMeters !== undefined ? { distanceMeters } : {}),
+      ...(menuAvailability ? { menuAvailability: [menuAvailability] } : {}),
+      ...(variant ? { menuVariants: [variant] } : {}),
+    };
+    const group = groups.get(key);
+
+    if (!group) {
+      const first = {
+        ...offer,
+        conditions: location.conditions,
+        restrictions: sharedRestrictions,
+        addresses: [address],
+        relatedOfferIds: [offer.id],
+      };
+      groups.set(key, { card: first, compositions: new Set([composition]) });
+      cards.push(first);
+      continue;
+    }
+
+    const { card, compositions } = group;
+    if (card.relatedOfferIds.includes(offer.id)) continue;
+    card.relatedOfferIds.push(offer.id);
+    compositions.add(composition);
+    if (compositions.size > 1) card.menuVariantCount = compositions.size;
+
+    const existingAddress = card.addresses.find(
+      (item) => normalize(item.address) === normalize(address.address),
+    );
+    if (!existingAddress) {
+      card.addresses.push(address);
+    } else {
+      if (
+        distanceMeters !== undefined &&
+        distanceMeters < (existingAddress.distanceMeters ?? Infinity)
+      ) {
+        existingAddress.distanceMeters = distanceMeters;
+      }
+      if (menuAvailability && !existingAddress.menuAvailability?.includes(menuAvailability)) {
+        existingAddress.menuAvailability = [
+          ...(existingAddress.menuAvailability ?? []),
+          menuAvailability,
+        ];
+      }
+      if (
+        variant &&
+        !existingAddress.menuVariants?.some(
+          (item) =>
+            item.sourceUrl === variant.sourceUrl &&
+            item.availability === variant.availability &&
+            compositionKey(item.composition) === composition,
+        )
+      ) {
+        existingAddress.menuVariants = [...(existingAddress.menuVariants ?? []), variant];
+      }
+    }
+    if (card.old_price !== offer.old_price) card.old_price = null;
+    if (offer.checked_at < card.checked_at) card.checked_at = offer.checked_at;
+  }
+
+  if (distances) {
+    for (const { card } of groups.values()) {
+      card.addresses.sort(
+        (a, b) => (a.distanceMeters ?? Number.MAX_VALUE) - (b.distanceMeters ?? Number.MAX_VALUE),
+      );
+    }
+  }
+
+  return cards;
+}
+
+type ComboFamily = "stripsy" | "naggetsy";
+
+export interface ComboPortion {
+  quantity: number;
+  offers: Offer[];
+}
+
+export interface CatalogCard {
+  offer: Offer;
+  combo?: { family: ComboFamily; portions: ComboPortion[] };
+  addressCount: number;
+  distanceMeters: number | undefined;
+}
+
+function readComboPortion(offer: Offer): { family: ComboFamily; quantity: number } | undefined {
+  if (!offer.addresses?.length) return undefined;
+  const slug = getMenuOfferFamily(offer);
+  const match = /^(stripsy-(3|5|7)|naggetsy-(6|9))-sht-kombo$/u.exec(slug ?? "");
+  if (!match) return undefined;
+
+  const family = match[2] ? "stripsy" : "naggetsy";
+  const quantity = Number(match[2] ?? match[3]);
+  const item = family === "stripsy" ? "стрипсы" : "наггетсы";
+  if (
+    normalize(offer.title) !== `${item} (${quantity} шт.) комбо · стандартный` ||
+    normalize(offer.composition[0] ?? "") !== `${item} (${quantity} шт.)`
+  ) {
+    return undefined;
+  }
+  return { family, quantity };
+}
+
+/** Сохраняем точную цену и адреса каждой позиции внутри карточки с порциями. */
+export function buildCatalogCards(
+  offers: readonly Offer[],
+  distances?: ReadonlyMap<string, number>,
+): CatalogCard[] {
+  const cards: CatalogCard[] = [];
+  const combos = new Map<
+    string,
+    {
+      card: CatalogCard;
+      family: ComboFamily;
+      portions: Map<number, ComboPortion>;
+      addresses: Set<string>;
+    }
+  >();
+
+  for (const offer of groupOffers(offers)) {
+    const distanceMeters = distances
+      ? nearestOfferDistance(offer.relatedOfferIds ?? [offer.id], distances)
+      : undefined;
+    const portion = readComboPortion(offer);
+    if (!portion) {
+      cards.push({ offer, addressCount: offer.addresses?.length ?? 0, distanceMeters });
+      continue;
+    }
+
+    const key = JSON.stringify([
+      portion.family,
+      offer.city,
+      [...offer.channels].sort(),
+      [...offer.categories].sort(),
+      offer.valid_from,
+      offer.valid_to,
+      normalize(offer.conditions),
+      normalize(offer.restrictions ?? ""),
+    ]);
+    let group = combos.get(key);
+    if (!group) {
+      const card = { offer, addressCount: 0, distanceMeters };
+      group = { card, family: portion.family, portions: new Map(), addresses: new Set() };
+      combos.set(key, group);
+      cards.push(card);
+    }
+
+    const { card, portions, addresses } = group;
+    for (const { address } of offer.addresses ?? []) addresses.add(normalize(address));
+    card.addressCount = addresses.size;
+    if (distanceMeters !== undefined && distanceMeters < (card.distanceMeters ?? Infinity)) {
+      card.distanceMeters = distanceMeters;
+    }
+
+    const existing = portions.get(portion.quantity);
+    if (existing) existing.offers.push(offer);
+    else portions.set(portion.quantity, { quantity: portion.quantity, offers: [offer] });
+  }
+
+  for (const { card, family, portions } of combos.values()) {
+    const options = [...portions.values()].sort((a, b) => a.quantity - b.quantity);
+    if (options.length === 1 && options[0]?.offers.length === 1) continue;
+    for (const portion of options) {
+      portion.offers.sort((a, b) => a.price - b.price);
+    }
+    card.combo = { family, portions: options };
+  }
+
+  return cards;
+}
+
+const dessertStickers = [
+  [/(?:^|[^\p{L}])морожен|вафельн.*рожк|^\s*\d+\s+рожк|айс[\s-]+микс/iu, "🍦"],
+  [/круассан/iu, "🥐"],
+  [/пирож(?:ок|к)|пирог|крамбл|тарт/iu, "🥧"],
+  [/капкейк/iu, "🧁"],
+  [/чизкейк|профитрол|пирожн|торт(?!иль)|творожник|тирамису|десерт(?:ом|а|ы)?(?!\p{L})/iu, "🍰"],
+  [/печень[ея]|орешк/iu, "🍪"],
+] as const;
+
+const friesPattern = /(?:картофел\p{L}*|картошк\p{L}*|баскет)[\s-]+фри(?!\p{L})|^\s*фри\s*$/iu;
+const shrimpPattern = /(?:^|[^\p{L}])(?:кревет(?:к|ок)|шримп)/iu;
+const coffeePattern = /(?:^|[^\p{L}])(?:кофе|капучино|латте|американо|эспрессо|раф)(?!\p{L})/iu;
+const cafeDrinkChoicePattern = /напиток кафе на выбор/iu;
+const bubbleTeaPattern = /бабл[\s-]+(?:ти|айс кофе)/iu;
+const stickerSegmenter = new Intl.Segmenter();
+
+export function resolveOfferEmoji({
+  title,
+  composition,
+  emoji,
+  is_demo,
+}: Pick<Offer, "title" | "composition" | "emoji" | "is_demo">): Offer["emoji"] {
+  if (is_demo) return emoji;
+
+  const menuItems = [title, ...composition];
+  const hasFries = menuItems.some((item) => friesPattern.test(item));
+  const hasShrimp = menuItems.some((item) => shrimpPattern.test(item));
+  if (hasFries || hasShrimp) {
+    const mainSticker = emoji ? stickerSegmenter.segment(emoji).containing(0)?.segment : undefined;
+    if (hasShrimp && hasFries) return "🦐🍟";
+    if (hasFries && mainSticker === "🥤") return "🍟🥤";
+
+    const extraSticker = hasShrimp ? "🦐" : "🍟";
+    return mainSticker && mainSticker !== extraSticker ? mainSticker + extraSticker : extraSticker;
+  }
+
+  const hasCoffee = menuItems.some((item) => coffeePattern.test(item));
+  const dessert = dessertStickers.find(([pattern]) => pattern.test(title))?.[1];
+  const dessertWithCoffee = hasCoffee
+    ? (dessert ??
+      dessertStickers.find(([pattern]) => composition.some((item) => pattern.test(item)))?.[1])
+    : undefined;
+  if (dessertWithCoffee) return "☕" + dessertWithCoffee;
+
+  // Импортированный каталог использует общий значок для напитков и десертов.
+  if (emoji !== "🥤") return emoji;
+  if (dessert && composition.some((item) => cafeDrinkChoicePattern.test(item)))
+    return dessert + emoji;
+  if (dessert) return dessert;
+  if (bubbleTeaPattern.test(title)) return "🧋";
+  return hasCoffee ? "☕" : emoji;
 }

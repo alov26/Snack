@@ -20,10 +20,11 @@ import { OfferPageSkeleton } from "@/components/Skeletons";
 import { EmptyState, ErrorState } from "@/components/States";
 import { buttonVariants } from "@/components/ui/button";
 import { useOffer } from "@/hooks/useOffer";
+import { useVkusnoMenuPeriod } from "@/hooks/useVkusnoMenuPeriod";
 import { api, type Offer } from "@/lib/api";
 import { CITY_LABEL } from "@/lib/config";
 import { copy } from "@/lib/copy";
-import { daysLeft, formatDate, formatFullDate, formatPrice } from "@/lib/format";
+import { daysLeft, formatDate, formatDistance, formatFullDate, formatPrice } from "@/lib/format";
 import { iconProps } from "@/lib/icons";
 import { parseOfferSearch } from "@/lib/search";
 import { cn } from "@/lib/utils";
@@ -47,8 +48,22 @@ function OfferPage() {
   const { id } = Route.useParams();
   const search = Route.useSearch();
   const router = useRouter();
-  const offer = useOffer(id);
+  const menuPeriod = useVkusnoMenuPeriod();
+  const offer = useOffer(
+    id,
+    search.metro,
+    search.metroWide === 1,
+    search.from === "catalog" ? menuPeriod : undefined,
+  );
   const source = search.from ?? "direct";
+  const backSearch = {
+    budget: search.budget,
+    sort: search.sort,
+    simulate: search.simulate,
+    sid: search.sid,
+    metro: search.metro,
+    metroWide: search.metroWide,
+  };
 
   const viewed = useRef<string | null>(null);
   const loaded = offer.data ?? null;
@@ -70,7 +85,7 @@ function OfferPage() {
   const backLink = (
     <Link
       to="/"
-      search={{ budget: search.budget, sort: search.sort, simulate: search.simulate, sid: search.sid }}
+      search={backSearch}
       onClick={(event) => {
         // Пришли из подборки — возвращаемся по истории: бюджет, сортировка и прокрутка на месте.
         if (search.from !== "catalog" || !router.history.canGoBack()) return;
@@ -100,11 +115,7 @@ function OfferPage() {
         <>
           <h1 className="sr-only">{copy.offer.notFoundTitle}</h1>
           <EmptyState title={copy.offer.notFoundTitle}>
-            <Link
-              to="/"
-              search={{ budget: search.budget, sort: search.sort, simulate: search.simulate, sid: search.sid }}
-              className={buttonVariants({ variant: "default" })}
-            >
+            <Link to="/" search={backSearch} className={buttonVariants({ variant: "default" })}>
               {copy.offer.notFoundLink}
             </Link>
           </EmptyState>
@@ -140,6 +151,8 @@ function OfferDetails({ offer, searchId }: { offer: Offer; searchId?: string | u
   const left = daysLeft(offer.valid_to);
   const expired = left !== null && left < 0;
   const channels = offer.channels.map((channel) => copy.channels[channel]).join(", ");
+  const addresses = offer.addresses ?? [];
+  const hasMenuVariants = (offer.menuVariantCount ?? 0) > 1;
   const trackLink = () => {
     void api.trackEvent("offer_link_clicked", {
       offer_id: offer.id,
@@ -178,18 +191,77 @@ function OfferDetails({ offer, searchId }: { offer: Offer; searchId?: string | u
         <Section title={copy.offer.where} icon={<MapPin {...iconProps} />}>
           <p>
             {channels}
-            <br />
-            {copy.footer.city}: {offer.city ?? CITY_LABEL}
+            {addresses.length === 0 ? (
+              <>
+                <br />
+                {copy.footer.city}: {offer.city ?? CITY_LABEL}
+              </>
+            ) : null}
           </p>
+          {addresses.length > 0 ? (
+            <ul
+              aria-label={copy.offer.addresses}
+              className="mt-2 list-disc space-y-1 pl-5 marker:text-ink"
+            >
+              {addresses.map(
+                ({ address, oldPrice, distanceMeters, menuAvailability, menuVariants }) => (
+                  <li key={address}>
+                    <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+                      <span>{address}</span>
+                      {distanceMeters !== undefined ? (
+                        <span className="text-sm font-semibold">
+                          {copy.metro.distance(formatDistance(distanceMeters))}
+                        </span>
+                      ) : null}
+                      {offer.old_price === null && oldPrice !== null ? (
+                        <span className="text-sm text-muted-foreground">
+                          {copy.card.oldPrice} {formatPrice(oldPrice)}
+                        </span>
+                      ) : null}
+                    </div>
+                    {hasMenuVariants && menuVariants ? (
+                      <ul className="mt-1 space-y-2 text-sm text-muted-foreground">
+                        {menuVariants.map(({ composition, sourceUrl, availability }) => (
+                          <li key={JSON.stringify([sourceUrl, composition, availability])}>
+                            <p>{composition.join(", ")}</p>
+                            {availability ? <p>{availability}</p> : null}
+                            {!expired ? (
+                              <a
+                                href={sourceUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                onClick={trackLink}
+                                className="underline underline-offset-2"
+                              >
+                                {copy.offer.variantSource}
+                              </a>
+                            ) : null}
+                          </li>
+                        ))}
+                      </ul>
+                    ) : (
+                      menuAvailability?.map((note) => (
+                        <p key={note} className="text-sm text-muted-foreground">
+                          {note}
+                        </p>
+                      ))
+                    )}
+                  </li>
+                ),
+              )}
+            </ul>
+          ) : null}
         </Section>
 
-        <Section title={copy.offer.composition} icon={<ListChecks {...iconProps} />}>
-          <ul className="list-disc pl-5 marker:text-ink">
-            {offer.composition.map((item) => (
-              <li key={item}>{item}</li>
-            ))}
-          </ul>
-        </Section>
+        {!hasMenuVariants ? (
+          <Section title={copy.offer.composition} icon={<ListChecks {...iconProps} />}>
+            <ul className="list-disc pl-5 marker:text-ink">
+              {offer.composition.map((item) => (
+                <li key={item}>{item}</li>
+              ))}
+            </ul>
+          </Section>
+        ) : null}
 
         <Section title={copy.offer.conditions} icon={<ScrollText {...iconProps} />}>
           <p>{offer.conditions}</p>

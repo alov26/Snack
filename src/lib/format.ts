@@ -27,6 +27,16 @@ export function formatPrice(value: number): string {
   return `${priceFormatter.format(value)}\u00A0₽`;
 }
 
+export function formatPriceRange(min: number, max: number): string {
+  return min === max ? formatPrice(min) : `${formatNumber(min)}–${formatPrice(max)}`;
+}
+
+export function formatDistance(meters: number): string {
+  return meters < 1000
+    ? `${Math.round(meters)}\u00a0м`
+    : `${(meters / 1000).toLocaleString("ru-RU", { maximumFractionDigits: 1 })}\u00a0км`;
+}
+
 /** ISO-дата (или дата-время) -> локальная дата без времени. */
 export function parseIsoDate(iso: string): Date | null {
   const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso);

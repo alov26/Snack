@@ -36,6 +36,10 @@ export type {
   EventName,
   EventParams,
   FavoriteItem,
+  MetroCatalog,
+  MetroStation,
   Offer,
+  OfferAddress,
+  Point,
   SortOrder,
 } from "./types";

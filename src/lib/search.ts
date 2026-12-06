@@ -22,6 +22,10 @@ export interface CatalogSearch {
   hide?: string | undefined;
   /** 1 — только акции, которые скоро закончатся. */
   soon?: 1 | undefined;
+  /** Префикс m- сохраняет строковый ID станции при разборе URL. */
+  metro?: string | undefined;
+  /** 1 — добавить рестораны в радиусе 2 км от выбранной станции. */
+  metroWide?: 1 | undefined;
 }
 
 export interface OfferSearch extends CatalogSearch {
@@ -64,8 +68,12 @@ function parseList(raw: unknown, isValid: (item: string) => boolean): string | u
 const isCategory = (item: string) => (CATEGORIES as readonly string[]).includes(item);
 const isBrandSlug = (item: string) => /^[a-z0-9_-]{1,40}$/i.test(item);
 
-function parseSoon(raw: unknown): 1 | undefined {
+function parseFlag(raw: unknown): 1 | undefined {
   return raw === 1 || raw === "1" || raw === true ? 1 : undefined;
+}
+
+function parseMetro(raw: unknown): string | undefined {
+  return typeof raw === "string" && /^m-[a-z0-9][a-z0-9.-]{0,39}$/.test(raw) ? raw : undefined;
 }
 
 function parseSearchId(raw: unknown): string | undefined {
@@ -80,6 +88,7 @@ export function parseSimulateSearch(search: Record<string, unknown>): SimulateSe
 }
 
 export function parseCatalogSearch(search: Record<string, unknown>): CatalogSearch {
+  const metro = parseMetro(search["metro"]);
   return {
     budget: parseBudget(search["budget"]),
     sort: parseSort(search["sort"]),
@@ -89,17 +98,22 @@ export function parseCatalogSearch(search: Record<string, unknown>): CatalogSear
     cat: parseList(search["cat"], isCategory),
     brand: parseList(search["brand"], isBrandSlug),
     hide: parseList(search["hide"], isBrandSlug),
-    soon: parseSoon(search["soon"]),
+    soon: parseFlag(search["soon"]),
+    metro,
+    metroWide: metro ? parseFlag(search["metroWide"]) : undefined,
   };
 }
 
 export function parseOfferSearch(search: Record<string, unknown>): OfferSearch {
   const from = search["from"];
+  const metro = parseMetro(search["metro"]);
   return {
     budget: parseBudget(search["budget"]),
     sort: parseSort(search["sort"]),
     simulate: parseSimulate(search["simulate"]),
     sid: parseSearchId(search["sid"]),
+    metro,
+    metroWide: metro ? parseFlag(search["metroWide"]) : undefined,
     from: from === "catalog" || from === "favorites" ? from : undefined,
   };
 }

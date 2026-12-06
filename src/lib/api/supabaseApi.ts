@@ -1,5 +1,8 @@
-import { todayIso } from "../format";
+import { getMenuOfferFamily, groupOffers, readOfferAddress, resolveOfferEmoji } from "../catalog";
 import { DEFAULT_DATA_MODE } from "../config";
+import { todayIso } from "../format";
+import { findMetroStation, getStationOfferDistances } from "../metro";
+import { isOfferInVkusnoMenu } from "../vkusnoMenu";
 import { getSupabaseClient, getSupabaseUserId, supabaseError } from "./supabaseClient";
 import { ApiError, type Api, type Brand, type FavoriteItem, type Offer } from "./types";
 
@@ -12,11 +15,17 @@ const PAGE_SIZE = 500;
 const SESSION_ID_KEY = "perekus.supabase.session_id";
 let eventWriteQueue: Promise<void> = Promise.resolve();
 
-type OfferRow = Omit<Offer, "brand"> & { brand: Omit<Brand, "color"> & { color: string | null } };
+type OfferRow = Omit<Offer, "brand" | "addresses" | "relatedOfferIds" | "menuVariantCount"> & {
+  brand: Omit<Brand, "color"> & { color: string | null };
+};
 type FavoriteRow = { offer: OfferRow; saved_at: string };
 
 function toOffer({ brand: { color, ...brand }, ...offer }: OfferRow): Offer {
-  return { ...offer, brand: color === null ? brand : { ...brand, color } };
+  return {
+    ...offer,
+    emoji: resolveOfferEmoji(offer),
+    brand: color === null ? brand : { ...brand, color },
+  };
 }
 
 async function readPages<Row>(
@@ -47,7 +56,13 @@ function getSessionId(): string {
   return created;
 }
 
+async function getMetroCatalog() {
+  return (await import("./metroCatalog")).metroCatalog;
+}
+
 export const supabaseApi: Api = {
+  getMetroCatalog,
+
   async listOffers({ maxPrice, sort }) {
     const client = getSupabaseClient();
     const today = todayIso();
@@ -66,15 +81,56 @@ export const supabaseApi: Api = {
     return rows.map(toOffer);
   },
 
-  async getOffer(id) {
-    const { data, error, status } = await getSupabaseClient()
+  async getOffer(id, metro, metroWide, menuPeriod) {
+    const client = getSupabaseClient();
+    const { data, error, status } = await client
       .from("offers")
       .select(OFFER_COLUMNS)
       .eq("id", id)
       .maybeSingle()
       .overrideTypes<OfferRow, { merge: false }>();
     if (error) throw supabaseError(error, status);
-    return data ? toOffer(data) : null;
+    if (!data) return null;
+
+    const offer = toOffer(data);
+    if (!readOfferAddress(offer)) {
+      return !menuPeriod || isOfferInVkusnoMenu(offer, menuPeriod) ? offer : null;
+    }
+
+    const menuFamily = getMenuOfferFamily(offer);
+    const related = await readPages<OfferRow>((from, to) => {
+      const query = client
+        .from("offers")
+        .select(OFFER_COLUMNS)
+        .eq("brand_id", offer.brand.id)
+        .eq("price", offer.price)
+        .eq("is_demo", false)
+        .neq("id", id);
+
+      return (menuFamily ? query : query.eq("source_url", offer.source_url))
+        .order("id")
+        .range(from, to)
+        .overrideTypes<OfferRow[], { merge: false }>();
+    });
+    const candidates = [offer, ...related.map(toOffer)];
+    const [card = offer] = groupOffers(candidates);
+    const catalog = metro ? await getMetroCatalog() : undefined;
+    const station = findMetroStation(catalog, metro);
+    const nearby =
+      catalog && station ? getStationOfferDistances(catalog, station.id, metroWide) : undefined;
+    if (!nearby && !menuPeriod) return card;
+
+    const groupIds = new Set(card.relatedOfferIds ?? [offer.id]);
+    const [availableCard] = groupOffers(
+      candidates.filter(
+        (candidate) =>
+          groupIds.has(candidate.id) &&
+          (!nearby || nearby.has(candidate.id)) &&
+          (!menuPeriod || isOfferInVkusnoMenu(candidate, menuPeriod)),
+      ),
+      nearby,
+    );
+    return availableCard ?? null;
   },
 
   async listFavorites() {

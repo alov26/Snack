@@ -1,17 +1,19 @@
 import { Link, useSearch } from "@tanstack/react-router";
-import { ArrowRight, Clock } from "lucide-react";
+import { ArrowRight, Clock, MapPin } from "lucide-react";
 
 import { OfferBadges } from "@/components/Badges";
 import { BrandPill } from "@/components/BrandPill";
+import { ComboPortions } from "@/components/ComboPortions";
 import { EmojiSticker } from "@/components/EmojiSticker";
 import { FavoriteButton } from "@/components/FavoriteButton";
 import { PriceSticker } from "@/components/PriceSticker";
 import { buttonVariants } from "@/components/ui/button";
-import type { Offer, SortOrder } from "@/lib/api";
+import type { Offer } from "@/lib/api";
+import type { CatalogCard } from "@/lib/catalog";
 import { copy } from "@/lib/copy";
-import { formatDate, isExpired } from "@/lib/format";
+import { formatDate, formatDistance, isExpired } from "@/lib/format";
 import { iconProps } from "@/lib/icons";
-import type { OfferSource } from "@/lib/search";
+import type { CatalogSearch, OfferSource } from "@/lib/search";
 import { cn } from "@/lib/utils";
 
 interface OfferCardProps {
@@ -20,12 +22,25 @@ interface OfferCardProps {
   index: number;
   from: OfferSource;
   /** Бюджет и сортировка, с которыми вернуться в каталог. */
-  back?: { budget: number; sort: SortOrder } | undefined;
+  back?: Pick<CatalogSearch, "budget" | "sort" | "metro" | "metroWide"> | undefined;
   hideDemoBadge?: boolean;
+  metroDistance?: number | undefined;
+  combo?: CatalogCard["combo"];
+  addressCount?: number;
 }
 
-export function OfferCard({ offer, index, from, back, hideDemoBadge = false }: OfferCardProps) {
+export function OfferCard({
+  offer,
+  index,
+  from,
+  back,
+  hideDemoBadge = false,
+  metroDistance,
+  combo,
+  addressCount = offer.addresses?.length ?? 0,
+}: OfferCardProps) {
   const { simulate, sid } = useSearch({ strict: false });
+  const offerSearch = { ...back, from, simulate, sid };
   const expired = isExpired(offer.valid_to);
   // Справа сверху стоит наклейка: текст рядом с ней получает отступ.
   const hasSticker = Boolean(offer.emoji);
@@ -66,44 +81,72 @@ export function OfferCard({ offer, index, from, back, hideDemoBadge = false }: O
           hasSticker && "pr-12",
         )}
       >
-        {/* Ссылка растянута на всю карточку; кнопки ниже лежат поверх неё. */}
-        <Link
-          to="/offer/$id"
-          params={{ id: offer.id }}
-          search={{ from, budget: back?.budget, sort: back?.sort, simulate, sid }}
-          className="underline-offset-4 after:absolute after:inset-0 after:z-[1] after:rounded-[18px] after:content-[''] hover:underline"
-        >
-          {offer.title}
-        </Link>
+        {combo ? (
+          copy.card.comboTitle[combo.family]
+        ) : (
+          // Ссылка растянута на всю карточку; кнопки ниже лежат поверх неё.
+          <Link
+            to="/offer/$id"
+            params={{ id: offer.id }}
+            search={offerSearch}
+            className="underline-offset-4 after:absolute after:inset-0 after:z-[1] after:rounded-[18px] after:content-[''] hover:underline"
+          >
+            {offer.title}
+          </Link>
+        )}
       </h2>
-      <p className="line-clamp-2 text-muted-foreground">{offer.composition.join(", ")}</p>
+      <p className="line-clamp-2 text-muted-foreground">
+        {combo ? copy.card.comboComposition[combo.family] : offer.composition.join(", ")}
+      </p>
+      {addressCount > 1 || metroDistance !== undefined ? (
+        <div className="flex flex-wrap gap-x-3 gap-y-1 text-sm font-semibold">
+          {addressCount > 1 ? <span>{copy.card.addressCount(addressCount)}</span> : null}
+          {metroDistance !== undefined ? (
+            <span className="inline-flex items-center gap-1.5">
+              <MapPin {...iconProps} aria-hidden="true" className="size-4 shrink-0" />
+              {copy.metro.distance(formatDistance(metroDistance))}
+            </span>
+          ) : null}
+        </div>
+      ) : null}
 
-      <div className="mt-auto flex flex-wrap items-end justify-between gap-x-3 gap-y-3 pt-2">
-        <PriceSticker offer={offer} tilt={index % 2 === 0 ? "left" : "right"} />
+      <div
+        className={cn(
+          "flex flex-wrap items-end justify-between gap-x-3 gap-y-3 pt-2",
+          !combo && "mt-auto",
+        )}
+      >
+        {combo ? (
+          <ComboPortions portions={combo.portions} search={offerSearch} />
+        ) : (
+          <PriceSticker offer={offer} tilt={index % 2 === 0 ? "left" : "right"} />
+        )}
         <p className="inline-flex items-center gap-1.5 text-sm font-semibold">
           <Clock {...iconProps} className="size-4 shrink-0" />
           {offer.valid_to ? copy.card.until(formatDate(offer.valid_to)) : copy.card.noExpiry}
         </p>
       </div>
 
-      <div className="relative z-10 flex flex-wrap gap-2 pt-1">
-        <FavoriteButton
-          offer={offer}
-          searchId={sid}
-          mode={from === "favorites" ? "remove" : "toggle"}
-          className="flex-1"
-        />
-        <Link
-          to="/offer/$id"
-          params={{ id: offer.id }}
-          search={{ from, budget: back?.budget, sort: back?.sort, simulate, sid }}
-          aria-label={copy.card.moreAria(offer.title)}
-          className={cn(buttonVariants({ variant: "outline", size: "sm" }), "flex-1")}
-        >
-          {copy.card.more}
-          <ArrowRight {...iconProps} />
-        </Link>
-      </div>
+      {combo ? null : (
+        <div className="relative z-10 flex flex-wrap gap-2 pt-1">
+          <FavoriteButton
+            offer={offer}
+            searchId={sid}
+            mode={from === "favorites" ? "remove" : "toggle"}
+            className="flex-1"
+          />
+          <Link
+            to="/offer/$id"
+            params={{ id: offer.id }}
+            search={offerSearch}
+            aria-label={copy.card.moreAria(offer.title)}
+            className={cn(buttonVariants({ variant: "outline", size: "sm" }), "flex-1")}
+          >
+            {copy.card.more}
+            <ArrowRight {...iconProps} />
+          </Link>
+        </div>
+      )}
     </article>
   );
 }

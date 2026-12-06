@@ -9,7 +9,9 @@ import { useAddFavorite, useFavorites, useRemoveFavorite } from "./useFavorites"
 export function useFavoriteToggle(offer: Offer, searchId?: string) {
   const toast = useToast();
   const favorites = useFavorites();
-  const isSaved = favorites.data?.some((item) => item.offer.id === offer.id) ?? false;
+  const saved =
+    favorites.data?.find((item) => item.offer.id === offer.id) ??
+    favorites.data?.find((item) => offer.relatedOfferIds?.includes(item.offer.id));
 
   const busy = useRef(false);
   const retryAdd = useRef<(target: Offer) => void>(() => {});
@@ -89,12 +91,12 @@ export function useFavoriteToggle(offer: Offer, searchId?: string) {
   });
 
   return {
-    isSaved,
+    isSaved: Boolean(saved),
     isAdding: add.isPending,
     isRemoving: remove.isPending,
     isPending: add.isPending || remove.isPending,
     save: () => save(),
     remove: () => unsave(),
-    toggle: () => (isSaved ? unsave() : save()),
+    toggle: () => (saved ? unsave(saved.offer) : save()),
   };
 }

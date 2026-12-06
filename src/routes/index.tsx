@@ -1,17 +1,34 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { BudgetForm } from "@/components/BudgetForm";
 import { CatalogFilters } from "@/components/CatalogFilters";
+import { MetroPicker } from "@/components/MetroPicker";
 import { OfferCard } from "@/components/OfferCard";
 import { OfferGridSkeleton } from "@/components/Skeletons";
 import { SortToggle } from "@/components/SortToggle";
 import { EmptyState, ErrorState } from "@/components/States";
 import { Button } from "@/components/ui/button";
+import { useMetroCatalog } from "@/hooks/useMetroCatalog";
 import { useOffers } from "@/hooks/useOffers";
-import { api, type AnalyticsFilter, type Offer, type SortOrder } from "@/lib/api";
+import { useVkusnoMenuPeriod } from "@/hooks/useVkusnoMenuPeriod";
+import {
+  api,
+  type AnalyticsFilter,
+  type EventParams,
+  type MetroStation,
+  type Offer,
+  type SortOrder,
+} from "@/lib/api";
 import { validateBudget } from "@/lib/budget";
-import { DEBOUNCE_MS, DEFAULT_BUDGET, MAX_BUDGET, getOffersDataMode } from "@/lib/config";
+import { buildCatalogCards } from "@/lib/catalog";
+import {
+  DEBOUNCE_MS,
+  DEFAULT_BUDGET,
+  EXPANDED_METRO_RADIUS_METERS,
+  MAX_BUDGET,
+  getOffersDataMode,
+} from "@/lib/config";
 import { copy } from "@/lib/copy";
 import { iconProps } from "@/lib/icons";
 import {
@@ -24,8 +41,11 @@ import {
   toggleItem,
   type OfferFilters,
 } from "@/lib/filters";
+import { formatDistance } from "@/lib/format";
+import { findMetroStation, getStationOfferDistances } from "@/lib/metro";
 import { DEFAULT_SORT, parseCatalogSearch, type CatalogSearch } from "@/lib/search";
 import { cn } from "@/lib/utils";
+import { isOfferInVkusnoMenu, VKUSNO_BRAND_ID } from "@/lib/vkusnoMenu";
 
 function describeActiveFilters(filters: OfferFilters): AnalyticsFilter[] {
   return [
@@ -34,6 +54,7 @@ function describeActiveFilters(filters: OfferFilters): AnalyticsFilter[] {
     ...filters.hiddenBrands.map((value) => ({ type: "hide_brand", value })),
     ...(filters.soon ? [{ type: "soon", value: "soon" }] : []),
     ...(filters.query.trim() ? [{ type: "query", active: true }] : []),
+    ...(filters.metro ? [{ type: "metro", value: filters.metro.id }] : []),
   ];
 }
 
@@ -48,18 +69,18 @@ function trackFilterApplied({
   offers: readonly Offer[];
   filters: OfferFilters;
   searchId: string;
-  type: "category" | "brand" | "hide_brand" | "soon" | "query";
-  value?: string;
+  type: EventParams["filter_applied"]["type"];
+  value?: string | undefined;
   active: boolean;
 }) {
   const activeFilters = describeActiveFilters(filters);
   void api.trackEvent("filter_applied", {
     type,
-    ...(type === "query" ? {} : { value }),
+    ...(type !== "query" && value !== undefined ? { value } : {}),
     active,
     ...(type === "query" ? { query_present: active } : {}),
     search_id: searchId,
-    results_count_after: filterOffers(offers, filters).length,
+    results_count_after: buildCatalogCards(filterOffers(offers, filters)).length,
     active_filter_count: countActiveFilters(filters),
     active_filters: activeFilters,
     data_mode: getOffersDataMode(offers),
@@ -88,6 +109,20 @@ function CatalogPage() {
   const navigate = Route.useNavigate();
   const budget = search.budget ?? DEFAULT_BUDGET;
   const sort = search.sort ?? DEFAULT_SORT;
+  const metroCatalog = useMetroCatalog();
+  const metroData = metroCatalog.data;
+  const station = findMetroStation(metroData, search.metro);
+  const metroWide = search.metroWide === 1;
+  const hasMetro = Boolean(api.getMetroCatalog);
+  const waitingForStation = hasMetro && Boolean(search.metro) && metroCatalog.isPending;
+  const stationLoadFailed = hasMetro && Boolean(search.metro) && metroCatalog.isError;
+  const metroFilter = useMemo(
+    () =>
+      station && metroData
+        ? { id: station.id, distances: getStationOfferDistances(metroData, station.id, metroWide) }
+        : undefined,
+    [station, metroData, metroWide],
+  );
 
   const [input, setInput] = useState(String(budget));
   const typed = validateBudget(input);
@@ -124,12 +159,22 @@ function CatalogPage() {
   }, [budget]);
 
   const offers = useOffers({ maxPrice: budget, sort }, isValid && isSettled);
+  const menuPeriod = useVkusnoMenuPeriod();
+  const availableOffers = useMemo(
+    () => (offers.data ?? []).filter((offer) => isOfferInVkusnoMenu(offer, menuPeriod)),
+    [offers.data, menuPeriod],
+  );
+  const budgetResultsCount = useMemo(
+    () => buildCatalogCards(availableOffers).length,
+    [availableOffers],
+  );
   // Пользователь правит сумму или грузится новая подборка: на экране прежний список.
   const isStale = isValid && (!isSettled || offers.isPlaceholderData);
-  const isEmpty = !isStale && offers.isSuccess && offers.data.length === 0;
+  const isEmpty = !isStale && offers.isSuccess && availableOffers.length === 0;
   // Самая дешёвая действующая акция — подсказка для пустой подборки.
   const cheapest = useOffers({ maxPrice: MAX_BUDGET, sort: "price_asc" }, isEmpty);
-  const cheapestPrice = cheapest.data?.[0]?.price ?? null;
+  const cheapestPrice =
+    cheapest.data?.find((offer) => isOfferInVkusnoMenu(offer, menuPeriod))?.price ?? null;
 
   const opened = useRef(false);
   useEffect(() => {
@@ -142,7 +187,11 @@ function CatalogPage() {
 
   useEffect(() => {
     if (search.sid) return;
-    void navigate({ to: ".", search: (prev) => ({ ...prev, sid: window.crypto.randomUUID() }), replace: true });
+    void navigate({
+      to: ".",
+      search: (prev) => ({ ...prev, sid: window.crypto.randomUUID() }),
+      replace: true,
+    });
   }, [search.sid, navigate]);
 
   const resultsHeading = useRef<HTMLHeadingElement>(null);
@@ -198,11 +247,21 @@ function CatalogPage() {
     brands: knownBrands(search.brand),
     hiddenBrands: knownBrands(search.hide),
     soon: search.soon === 1,
+    metro: metroFilter,
   };
+  const showMenuPeriod = brands.some(
+    (brand) =>
+      brand.id === VKUSNO_BRAND_ID &&
+      filters.brands.includes(brandSlug(brand)) &&
+      !filters.hiddenBrands.includes(brandSlug(brand)),
+  );
   const activeFilters = countActiveFilters(filters);
-  const visibleOffers = filterOffers(offers.data ?? [], filters);
+  const visibleOffers = buildCatalogCards(
+    filterOffers(availableOffers, filters),
+    metroFilter?.distances,
+  );
   const activeFilterDetails = describeActiveFilters(filters);
-  const dataMode = getOffersDataMode(offers.data ?? []);
+  const dataMode = getOffersDataMode(availableOffers);
 
   // Текст запроса хранится только локально; в URL и событие попадает после паузы 500 мс.
   useEffect(() => {
@@ -212,7 +271,7 @@ function CatalogPage() {
       const searchId = setFilters({ q: next.length > 0 ? next : undefined });
       const nextFilters = { ...filters, query: next };
       trackFilterApplied({
-        offers: offers.data ?? [],
+        offers: availableOffers,
         filters: nextFilters,
         searchId,
         type: "query",
@@ -220,21 +279,39 @@ function CatalogPage() {
       });
     }, DEBOUNCE_MS);
     return () => window.clearTimeout(timer);
-  }, [queryInput, urlQuery, setFilters, offers.data, search.cat, search.brand, search.hide, search.soon]);
+  }, [
+    queryInput,
+    urlQuery,
+    setFilters,
+    availableOffers,
+    search.cat,
+    search.brand,
+    search.hide,
+    search.soon,
+    metroFilter,
+  ]);
 
   const lastSearch = useRef<string | null>(null);
-  const resultsReady = offers.isSuccess && !offers.isPlaceholderData && isValid && isSettled && Boolean(search.sid);
+  const resultsReady =
+    offers.isSuccess &&
+    !offers.isPlaceholderData &&
+    isValid &&
+    isSettled &&
+    Boolean(search.sid) &&
+    !waitingForStation &&
+    !stationLoadFailed;
   useEffect(() => {
     if (!resultsReady || !search.sid || !offers.data) return;
     const completedKey = `perekus.search_completed.${search.sid}`;
-    if (lastSearch.current === search.sid || window.sessionStorage.getItem(completedKey) === "true") return;
+    if (lastSearch.current === search.sid || window.sessionStorage.getItem(completedKey) === "true")
+      return;
     lastSearch.current = search.sid;
     window.sessionStorage.setItem(completedKey, "true");
     void api.trackEvent("search_completed", {
       search_id: search.sid,
       budget,
       sort,
-      budget_results_count: offers.data.length,
+      budget_results_count: budgetResultsCount,
       results_count: visibleOffers.length,
       active_filter_count: activeFilters,
       active_filters: activeFilterDetails,
@@ -245,6 +322,7 @@ function CatalogPage() {
     resultsReady,
     search.sid,
     offers.data,
+    budgetResultsCount,
     budget,
     sort,
     visibleOffers.length,
@@ -269,7 +347,7 @@ function CatalogPage() {
       hiddenBrands: key === "hide" ? next : filters.hiddenBrands,
     };
     trackFilterApplied({
-      offers: offers.data ?? [],
+      offers: availableOffers,
       filters: nextFilters,
       searchId,
       type,
@@ -282,12 +360,34 @@ function CatalogPage() {
     const active = !filters.soon;
     const searchId = setFilters({ soon: active ? 1 : undefined });
     trackFilterApplied({
-      offers: offers.data ?? [],
+      offers: availableOffers,
       filters: { ...filters, soon: active },
       searchId,
       type: "soon",
       value: "soon",
       active,
+    });
+  };
+
+  const selectStation = (next: MetroStation | undefined, expanded = false) => {
+    const value = next ? `m-${next.id}` : undefined;
+    const wide = next && expanded ? 1 : undefined;
+    if (search.metro === value && search.metroWide === wide) return;
+
+    const searchId = setFilters({ metro: value, metroWide: wide });
+    trackFilterApplied({
+      offers: availableOffers,
+      filters: {
+        ...filters,
+        metro:
+          next && metroData
+            ? { id: next.id, distances: getStationOfferDistances(metroData, next.id, expanded) }
+            : undefined,
+      },
+      searchId,
+      type: "metro",
+      value: next?.id ?? station?.id,
+      active: Boolean(next),
     });
   };
 
@@ -301,22 +401,32 @@ function CatalogPage() {
       brand: undefined,
       hide: undefined,
       soon: undefined,
+      metro: undefined,
+      metroWide: undefined,
     });
     void api.trackEvent("filters_cleared", {
       search_id: searchId,
       cleared_filter_count: clearedFilterCount,
-      results_count_after: offers.data?.length ?? 0,
+      results_count_after: budgetResultsCount,
       active_filter_count: 0,
       data_mode: dataMode,
     });
   };
 
-  const back = { budget, sort };
+  const back = { budget, sort, metro: search.metro, metroWide: search.metroWide };
+  const expandedRadius = formatDistance(EXPANDED_METRO_RADIUS_METERS);
   const largerChips = copy.catalog.emptyChips.filter((chip) => chip.value > budget);
 
   return (
     <div className="mx-auto flex max-w-[1120px] flex-col gap-5 px-4 py-4 sm:py-6">
-      <section className="sticker grid grid-cols-1 gap-x-8 gap-y-3 rounded-[20px] bg-yellow p-4 sm:gap-y-4 sm:px-6 sm:py-5 lg:grid-cols-[minmax(0,1fr)_minmax(0,360px)] lg:items-center">
+      <section
+        className={cn(
+          "sticker grid grid-cols-1 gap-x-8 gap-y-3 rounded-[20px] bg-yellow p-4 sm:gap-y-4 sm:px-6 sm:py-5 lg:items-center",
+          hasMetro
+            ? "lg:grid-cols-[minmax(0,1fr)_minmax(0,480px)]"
+            : "lg:grid-cols-[minmax(0,1fr)_minmax(0,360px)]",
+        )}
+      >
         <div className="flex min-w-0 flex-col gap-2">
           <h1 className="text-[clamp(28px,3.5vw,44px)]">
             {typed !== null ? copy.catalog.title(typed) : copy.catalog.titleFallback}
@@ -331,6 +441,18 @@ function CatalogPage() {
             onChange={setInput}
             onSubmit={submit}
             onPick={pick}
+            metro={
+              hasMetro ? (
+                <MetroPicker
+                  stations={metroData?.stations ?? []}
+                  selected={station}
+                  loading={metroCatalog.isPending}
+                  failed={metroCatalog.isError}
+                  onSelect={selectStation}
+                  onRetry={() => void metroCatalog.refetch()}
+                />
+              ) : undefined
+            }
           />
         </div>
 
@@ -379,12 +501,38 @@ function CatalogPage() {
             tabIndex={-1}
             className="scroll-mt-4 font-display text-xl leading-snug font-bold"
           >
-            {!isStale && offers.isSuccess
+            {!isStale && offers.isSuccess && !waitingForStation && !stationLoadFailed
               ? copy.catalog.found(visibleOffers.length, budget)
               : copy.catalog.resultsTitle}
           </h2>
           <SortToggle value={sort} onChange={(next) => apply(budget, next)} />
         </div>
+        {showMenuPeriod ? (
+          <p role="status" className="-mt-2 text-sm font-medium text-muted-foreground">
+            {copy.catalog.vkusnoMenu[menuPeriod]}
+          </p>
+        ) : null}
+        {station && metroData ? (
+          <div className="-mt-2 flex flex-wrap items-center gap-3">
+            <p className="min-w-0 flex-1 basis-64 text-sm font-medium text-muted-foreground">
+              {metroWide
+                ? copy.metro.expanded(expandedRadius)
+                : copy.metro.radius(
+                    formatDistance(metroData.rules.radiusMetersInclusive),
+                    formatDistance(metroData.rules.nearestLimitMetersExclusive),
+                  )}
+            </p>
+            <Button
+              type="button"
+              variant={metroWide ? "mint" : "outline"}
+              size="sm"
+              aria-pressed={metroWide}
+              onClick={() => selectStation(station, !metroWide)}
+            >
+              {copy.metro.expand(expandedRadius)}
+            </Button>
+          </div>
+        ) : null}
 
         <span role="status" className="sr-only">
           {isStale ? copy.catalog.loading : ""}
@@ -392,9 +540,11 @@ function CatalogPage() {
 
         {offers.isError ? (
           <ErrorState title={copy.catalog.errorTitle} onRetry={() => void offers.refetch()} />
-        ) : offers.data === undefined ? (
+        ) : stationLoadFailed ? (
+          <ErrorState title={copy.metro.error} onRetry={() => void metroCatalog.refetch()} />
+        ) : offers.data === undefined || waitingForStation ? (
           <OfferGridSkeleton label={copy.catalog.loading} />
-        ) : offers.data.length === 0 ? (
+        ) : availableOffers.length === 0 ? (
           <div className={cn("transition-opacity", isStale && "opacity-50")}>
             {cheapestPrice !== null ? (
               <EmptyState
@@ -424,9 +574,15 @@ function CatalogPage() {
           </div>
         ) : visibleOffers.length === 0 ? (
           <div className={cn("transition-opacity", isStale && "opacity-50")}>
-            <EmptyState title={copy.filters.emptyTitle} hint={copy.filters.emptyHint}>
-              <Button variant="outline" onClick={resetFilters}>
-                {copy.filters.reset}
+            <EmptyState
+              title={station ? copy.metro.emptyTitle : copy.filters.emptyTitle}
+              hint={station ? copy.metro.emptyHint : copy.filters.emptyHint}
+            >
+              <Button
+                variant="outline"
+                onClick={station ? () => selectStation(undefined) : resetFilters}
+              >
+                {station ? copy.metro.any : copy.filters.reset}
               </Button>
             </EmptyState>
           </div>
@@ -438,7 +594,7 @@ function CatalogPage() {
               isStale && "opacity-50",
             )}
           >
-            {visibleOffers.map((offer, index) => (
+            {visibleOffers.map(({ offer, combo, addressCount, distanceMeters }, index) => (
               <li key={offer.id}>
                 <OfferCard
                   offer={offer}
@@ -446,6 +602,9 @@ function CatalogPage() {
                   from="catalog"
                   back={back}
                   hideDemoBadge
+                  combo={combo}
+                  addressCount={addressCount}
+                  metroDistance={distanceMeters}
                 />
               </li>
             ))}

@@ -3,7 +3,13 @@ import { describe, expect, it } from "vitest";
 import type { Offer } from "@/lib/api";
 import { getMockOffers } from "@/lib/api/mockData";
 import { ENDING_SOON_DAYS } from "@/lib/config";
-import { countActiveFilters, filterOffers, type OfferFilters } from "@/lib/filters";
+import {
+  countActiveFilters,
+  filterOffers,
+  splitList,
+  toggleBrandFilter,
+  type OfferFilters,
+} from "@/lib/filters";
 import { daysLeft } from "@/lib/format";
 import { parseCatalogSearch } from "@/lib/search";
 
@@ -79,6 +85,22 @@ describe("countActiveFilters", () => {
   });
 });
 
+describe("toggleBrandFilter", () => {
+  it("moves a chain between selected and hidden while preserving the other chains", () => {
+    const selected = { brands: ["a", "b"], hiddenBrands: ["c"] };
+    const hidden = toggleBrandFilter(selected, "hiddenBrands", "a");
+    expect(hidden).toEqual({ brands: ["b"], hiddenBrands: ["c", "a"] });
+    expect(toggleBrandFilter(hidden, "brands", "a")).toEqual({
+      brands: ["b", "a"],
+      hiddenBrands: ["c"],
+    });
+    expect(toggleBrandFilter(hidden, "hiddenBrands", "a")).toEqual({
+      brands: ["b"],
+      hiddenBrands: ["c"],
+    });
+  });
+});
+
 describe("parseCatalogSearch", () => {
   it("restores filters from the address", () => {
     expect(
@@ -102,6 +124,22 @@ describe("parseCatalogSearch", () => {
       hide: undefined,
       soon: undefined,
     });
+  });
+  it("keeps the internal category out of public search filters", () => {
+    expect(parseCatalogSearch({ cat: "other" }).cat).toBeUndefined();
+    expect(parseCatalogSearch({ cat: "other,combo" }).cat).toBe("combo");
+    const [sample] = getMockOffers();
+    if (!sample) throw new Error("Missing mock offer");
+    const general = { ...sample, categories: ["other" as const] };
+    expect(filterOffers([general], none)).toEqual([general]);
+    expect(filterOffers([general], { ...none, categories: ["combo"] })).toEqual([]);
+  });
+  it("can still show other chains when an old link selects and hides the same chain", () => {
+    const { brand, hide } = parseCatalogSearch({ brand: "a", hide: "a" });
+    expect(brand).toBeUndefined();
+    const found = run({ brands: splitList(brand), hiddenBrands: splitList(hide) });
+    expect(found.length).toBeGreaterThan(0);
+    expect(found.every((offer) => offer.brand.name !== "Сеть А")).toBe(true);
   });
 });
 

@@ -1,17 +1,39 @@
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { BudgetForm } from "@/components/BudgetForm";
 import { CatalogFilters } from "@/components/CatalogFilters";
+import { MetroPicker } from "@/components/MetroPicker";
 import { OfferCard } from "@/components/OfferCard";
 import { OfferGridSkeleton } from "@/components/Skeletons";
 import { SortToggle } from "@/components/SortToggle";
 import { EmptyState, ErrorState } from "@/components/States";
 import { Button } from "@/components/ui/button";
-import { useOffers } from "@/hooks/useOffers";
-import { api, type AnalyticsFilter, type Offer, type SortOrder } from "@/lib/api";
+import { useMetroCatalog } from "@/hooks/useMetroCatalog";
+import {
+  catalogBudgetOffersOptions,
+  useCatalogBrands,
+  useCheapestOfferPrice,
+  useCatalogPages,
+  useOffers,
+} from "@/hooks/useOffers";
+import { useVkusnoMenuPeriod } from "@/hooks/useVkusnoMenuPeriod";
+import {
+  api,
+  type AnalyticsFilter,
+  type EventParams,
+  type MetroStation,
+  type SortOrder,
+} from "@/lib/api";
 import { validateBudget } from "@/lib/budget";
-import { DEBOUNCE_MS, DEFAULT_BUDGET, MAX_BUDGET, getOffersDataMode } from "@/lib/config";
+import { buildCatalogCards, getCatalogBudgetStats } from "@/lib/catalog";
+import {
+  DEBOUNCE_MS,
+  DEFAULT_BUDGET,
+  EXPANDED_METRO_RADIUS_METERS,
+  getOffersDataMode,
+} from "@/lib/config";
 import { copy } from "@/lib/copy";
 import { iconProps } from "@/lib/icons";
 import {
@@ -19,13 +41,19 @@ import {
   countActiveFilters,
   filterOffers,
   joinList,
-  listBrands,
   splitList,
+  toggleBrandFilter,
   toggleItem,
   type OfferFilters,
 } from "@/lib/filters";
+import { formatDistance } from "@/lib/format";
+import { findMetroStation, getStationOfferDistances } from "@/lib/metro";
 import { DEFAULT_SORT, parseCatalogSearch, type CatalogSearch } from "@/lib/search";
 import { cn } from "@/lib/utils";
+import { isOfferInVkusnoMenu, VKUSNO_BRAND_ID } from "@/lib/vkusnoMenu";
+
+const CARDS_PER_BATCH = 48;
+const pendingSearchEvents = new Set<string>();
 
 function describeActiveFilters(filters: OfferFilters): AnalyticsFilter[] {
   return [
@@ -34,37 +62,17 @@ function describeActiveFilters(filters: OfferFilters): AnalyticsFilter[] {
     ...filters.hiddenBrands.map((value) => ({ type: "hide_brand", value })),
     ...(filters.soon ? [{ type: "soon", value: "soon" }] : []),
     ...(filters.query.trim() ? [{ type: "query", active: true }] : []),
+    ...(filters.metro ? [{ type: "metro", value: filters.metro.id }] : []),
   ];
 }
 
-function trackFilterApplied({
-  offers,
-  filters,
-  searchId,
-  type,
-  value,
-  active,
-}: {
-  offers: readonly Offer[];
-  filters: OfferFilters;
-  searchId: string;
-  type: "category" | "brand" | "hide_brand" | "soon" | "query";
-  value?: string;
-  active: boolean;
-}) {
-  const activeFilters = describeActiveFilters(filters);
-  void api.trackEvent("filter_applied", {
-    type,
-    ...(type === "query" ? {} : { value }),
-    active,
-    ...(type === "query" ? { query_present: active } : {}),
-    search_id: searchId,
-    results_count_after: filterOffers(offers, filters).length,
-    active_filter_count: countActiveFilters(filters),
-    active_filters: activeFilters,
-    data_mode: getOffersDataMode(offers),
-  });
-}
+type FilterChange =
+  | { cleared: number }
+  | {
+      type: EventParams["filter_applied"]["type"];
+      value?: string | undefined;
+      active: boolean;
+    };
 
 // The home route ships no og:image, so serve-time hosting can inject the
 // project's social preview (explicit og:image or latest screenshot).
@@ -88,6 +96,20 @@ function CatalogPage() {
   const navigate = Route.useNavigate();
   const budget = search.budget ?? DEFAULT_BUDGET;
   const sort = search.sort ?? DEFAULT_SORT;
+  const metroCatalog = useMetroCatalog();
+  const metroData = metroCatalog.data;
+  const station = findMetroStation(metroData, search.metro);
+  const metroWide = search.metroWide === 1;
+  const hasMetro = Boolean(api.getMetroCatalog);
+  const waitingForStation = hasMetro && Boolean(search.metro) && metroCatalog.isPending;
+  const stationLoadFailed = hasMetro && Boolean(search.metro) && metroCatalog.isError;
+  const metroFilter = useMemo(
+    () =>
+      station && metroData
+        ? { id: station.id, distances: getStationOfferDistances(metroData, station.id, metroWide) }
+        : undefined,
+    [station, metroData, metroWide],
+  );
 
   const [input, setInput] = useState(String(budget));
   const typed = validateBudget(input);
@@ -123,13 +145,7 @@ function CatalogPage() {
     setInput((current) => (validateBudget(current) === budget ? current : String(budget)));
   }, [budget]);
 
-  const offers = useOffers({ maxPrice: budget, sort }, isValid && isSettled);
-  // Пользователь правит сумму или грузится новая подборка: на экране прежний список.
-  const isStale = isValid && (!isSettled || offers.isPlaceholderData);
-  const isEmpty = !isStale && offers.isSuccess && offers.data.length === 0;
-  // Самая дешёвая действующая акция — подсказка для пустой подборки.
-  const cheapest = useOffers({ maxPrice: MAX_BUDGET, sort: "price_asc" }, isEmpty);
-  const cheapestPrice = cheapest.data?.[0]?.price ?? null;
+  const menuPeriod = useVkusnoMenuPeriod();
 
   const opened = useRef(false);
   useEffect(() => {
@@ -142,7 +158,11 @@ function CatalogPage() {
 
   useEffect(() => {
     if (search.sid) return;
-    void navigate({ to: ".", search: (prev) => ({ ...prev, sid: window.crypto.randomUUID() }), replace: true });
+    void navigate({
+      to: ".",
+      search: (prev) => ({ ...prev, sid: window.crypto.randomUUID() }),
+      replace: true,
+    });
   }, [search.sid, navigate]);
 
   const resultsHeading = useRef<HTMLHeadingElement>(null);
@@ -154,8 +174,10 @@ function CatalogPage() {
       heading.focus({ preventScroll: true });
       heading.scrollIntoView({ behavior: reduced ? "auto" : "smooth", block: "start" });
     }
-    if (typed === budget) void offers.refetch();
-    else apply(typed, sort);
+    if (typed !== budget || usingPagedCatalog) apply(typed, sort);
+    else if (!waitingForStation && !stationLoadFailed && !waitingForBrands && !brandLoadFailed) {
+      void offers.refetch();
+    }
   };
 
   const pick = (amount: number) => {
@@ -163,17 +185,17 @@ function CatalogPage() {
     apply(amount, sort);
   };
 
-  // Фильтры живут в адресе страницы и применяются на клиенте поверх выдачи по бюджету.
+  const pendingFilter = useRef<{ searchId: string; change: FilterChange } | null>(null);
   const setFilters = useCallback(
-    (patch: Partial<CatalogSearch>) => {
+    (patch: Partial<CatalogSearch>, change: FilterChange) => {
       const searchId = window.crypto.randomUUID();
+      pendingFilter.current = { searchId, change };
       void navigate({
         to: ".",
         search: (prev) => ({ ...prev, ...patch, sid: searchId }),
         replace: true,
         resetScroll: false,
       });
-      return searchId;
     },
     [navigate],
   );
@@ -186,72 +208,221 @@ function CatalogPage() {
     setQueryInput((current) => (current.trim() === urlQuery ? current : urlQuery));
   }, [urlQuery]);
 
-  const brands = listBrands(offers.data ?? []);
-  const brandSlugs = brands.map(brandSlug);
-  // Сети из адреса, которых нет в выдаче, не учитываются.
-  const knownBrands = (raw: string | undefined) =>
-    offers.data ? splitList(raw).filter((slug) => brandSlugs.includes(slug)) : splitList(raw);
+  const catalogBrands = useCatalogBrands(budget, isValid && isSettled);
+  const brands = catalogBrands.data;
+  const needsBrandIds = Boolean(search.brand || search.hide);
+  const waitingForBrands = needsBrandIds && catalogBrands.isPending;
+  const brandLoadFailed = needsBrandIds && catalogBrands.isError;
+  const filters = useMemo<OfferFilters>(() => {
+    const brandSlugs = brands?.map(brandSlug);
+    // Сети из адреса, которых нет в выдаче по бюджету, не учитываются.
+    const knownBrands = (raw: string | undefined) =>
+      splitList(raw).filter((slug) => brandSlugs?.includes(slug) ?? true);
+    return {
+      query: urlQuery,
+      categories: splitList(search.cat),
+      brands: knownBrands(search.brand),
+      hiddenBrands: knownBrands(search.hide),
+      soon: search.soon === 1,
+      metro: metroFilter,
+    };
+  }, [brands, metroFilter, search.brand, search.cat, search.hide, search.soon, urlQuery]);
+  const brandIds = brands
+    ?.filter((brand) => filters.brands.includes(brandSlug(brand)))
+    .map(({ id }) => id);
+  const hiddenBrandIds = brands
+    ?.filter((brand) => filters.hiddenBrands.includes(brandSlug(brand)))
+    .map(({ id }) => id);
+  const hasServerFilters = Boolean(station || brandIds?.length || hiddenBrandIds?.length);
+  const waitingForFilters = waitingForStation || waitingForBrands;
+  const filterLoadFailed = stationLoadFailed || brandLoadFailed;
+  const resultsKey = `${search.sid ?? ""}:${menuPeriod}`;
+  const [expandedResults, setExpandedResults] = useState<{ key: string; limit: number }>();
+  const cardLimit = expandedResults?.key === resultsKey ? expandedResults.limit : CARDS_PER_BATCH;
+  const canLoadOffers = isValid && isSettled && !waitingForFilters && !filterLoadFailed;
+  const wantsPagedCatalog = Boolean(api.listCatalogPage && !search.metro && sort === "price_asc");
+  const catalogPages = useCatalogPages(
+    { maxPrice: budget, pageSize: CARDS_PER_BATCH, menuPeriod, filters, brandIds, hiddenBrandIds },
+    search.sid,
+    canLoadOffers && wantsPagedCatalog,
+  );
+  const loadedPage = catalogPages.data?.pages[0];
+  const usingPagedCatalog =
+    wantsPagedCatalog && (!catalogPages.isError || loadedPage !== undefined);
+  const offers = useOffers(
+    {
+      maxPrice: budget,
+      sort,
+      brandIds,
+      hiddenBrandIds,
+      metro: station ? { stationId: station.id, expanded: metroWide } : undefined,
+    },
+    canLoadOffers && !usingPagedCatalog,
+  );
+  const catalogOffers = useMemo(
+    () =>
+      usingPagedCatalog
+        ? loadedPage && [...loadedPage.offers, ...loadedPage.additionalPortions]
+        : offers.data,
+    [usingPagedCatalog, loadedPage, offers.data],
+  );
+  const partialResults =
+    usingPagedCatalog && loadedPage !== undefined && loadedPage.priceCeiling < budget;
+  const cardsToShow = usingPagedCatalog ? (loadedPage?.shownCount ?? CARDS_PER_BATCH) : cardLimit;
+  const availableOffers = useMemo(
+    () => (catalogOffers ?? []).filter((offer) => isOfferInVkusnoMenu(offer, menuPeriod)),
+    [catalogOffers, menuPeriod],
+  );
+  const isStale =
+    isValid &&
+    (!isSettled || (!usingPagedCatalog && offers.isPlaceholderData) || waitingForFilters);
+  const resultsReady =
+    (usingPagedCatalog ? loadedPage !== undefined : offers.isSuccess) &&
+    !isStale &&
+    isValid &&
+    !filterLoadFailed;
+  const queryClient = useQueryClient();
+  const unfilteredCount = useMemo(
+    () =>
+      hasServerFilters || partialResults ? undefined : buildCatalogCards(availableOffers).length,
+    [availableOffers, hasServerFilters, partialResults],
+  );
 
-  const filters: OfferFilters = {
-    query: urlQuery,
-    categories: splitList(search.cat),
-    brands: knownBrands(search.brand),
-    hiddenBrands: knownBrands(search.hide),
-    soon: search.soon === 1,
-  };
+  const showMenuPeriod = brands?.some(
+    (brand) =>
+      brand.id === VKUSNO_BRAND_ID &&
+      filters.brands.includes(brandSlug(brand)) &&
+      !filters.hiddenBrands.includes(brandSlug(brand)),
+  );
   const activeFilters = countActiveFilters(filters);
-  const visibleOffers = filterOffers(offers.data ?? [], filters);
-  const activeFilterDetails = describeActiveFilters(filters);
-  const dataMode = getOffersDataMode(offers.data ?? []);
+  const visibleOffers = useMemo(
+    () => buildCatalogCards(filterOffers(availableOffers, filters), filters.metro?.distances),
+    [availableOffers, filters],
+  );
+  const checkEmptyBudget = resultsReady && hasServerFilters && visibleOffers.length === 0;
+  const emptyBudgetCount = useQuery({
+    ...catalogBudgetOffersOptions(queryClient, budget),
+    enabled: checkEmptyBudget,
+    select: (rows) =>
+      checkEmptyBudget ? getCatalogBudgetStats(rows, menuPeriod).count : undefined,
+  });
+  const budgetResultsCount = hasServerFilters ? emptyBudgetCount.data : unfilteredCount;
+  const isEmpty = resultsReady && budgetResultsCount === 0;
+  const cheapest = useCheapestOfferPrice(menuPeriod, isEmpty);
+  const cheapestPrice = cheapest.data ?? null;
+  const activeFilterDetails = useMemo(() => describeActiveFilters(filters), [filters]);
+  const visibleDataMode = getOffersDataMode(availableOffers);
 
   // Текст запроса хранится только локально; в URL и событие попадает после паузы 500 мс.
   useEffect(() => {
     const next = queryInput.trim();
     if (next === urlQuery) return;
-    const timer = window.setTimeout(() => {
-      const searchId = setFilters({ q: next.length > 0 ? next : undefined });
-      const nextFilters = { ...filters, query: next };
-      trackFilterApplied({
-        offers: offers.data ?? [],
-        filters: nextFilters,
-        searchId,
-        type: "query",
-        active: next.length > 0,
-      });
-    }, DEBOUNCE_MS);
+    const timer = window.setTimeout(
+      () =>
+        setFilters(
+          { q: next.length > 0 ? next : undefined },
+          { type: "query", active: next.length > 0 },
+        ),
+      DEBOUNCE_MS,
+    );
     return () => window.clearTimeout(timer);
-  }, [queryInput, urlQuery, setFilters, offers.data, search.cat, search.brand, search.hide, search.soon]);
+  }, [queryInput, urlQuery, setFilters]);
 
-  const lastSearch = useRef<string | null>(null);
-  const resultsReady = offers.isSuccess && !offers.isPlaceholderData && isValid && isSettled && Boolean(search.sid);
   useEffect(() => {
-    if (!resultsReady || !search.sid || !offers.data) return;
-    const completedKey = `perekus.search_completed.${search.sid}`;
-    if (lastSearch.current === search.sid || window.sessionStorage.getItem(completedKey) === "true") return;
-    lastSearch.current = search.sid;
-    window.sessionStorage.setItem(completedKey, "true");
-    void api.trackEvent("search_completed", {
-      search_id: search.sid,
-      budget,
-      sort,
-      budget_results_count: offers.data.length,
-      results_count: visibleOffers.length,
-      active_filter_count: activeFilters,
-      active_filters: activeFilterDetails,
-      query_present: Boolean(filters.query.trim()),
-      data_mode: dataMode,
-    });
+    const searchId = search.sid;
+    if (!resultsReady || !searchId || pendingSearchEvents.has(searchId)) return;
+    const completedKey = `perekus.search_completed.${searchId}`;
+    if (window.sessionStorage.getItem(completedKey) === "true") return;
+    pendingSearchEvents.add(searchId);
+
+    const pending = pendingFilter.current;
+    const change = pending?.searchId === searchId ? pending.change : undefined;
+    const getCounts = async () => {
+      if (!hasServerFilters && !partialResults) {
+        return {
+          budgetCount: unfilteredCount ?? visibleOffers.length,
+          resultsCount: visibleOffers.length,
+          dataMode: visibleDataMode,
+        };
+      }
+
+      const prefix = partialResults && !hasServerFilters ? loadedPage : undefined;
+      const rows = await queryClient.fetchQuery(
+        catalogBudgetOffersOptions(queryClient, budget, prefix),
+      );
+      const { count, dataMode } = getCatalogBudgetStats(rows, menuPeriod);
+      const resultsCount = partialResults
+        ? activeFilters > 0
+          ? getCatalogBudgetStats(filterOffers(rows, filters), menuPeriod).count
+          : count
+        : visibleOffers.length;
+      return { budgetCount: count, resultsCount, dataMode };
+    };
+    const counts = getCounts()
+      .then((stats) => {
+        window.sessionStorage.setItem(completedKey, "true");
+        if (pendingFilter.current?.searchId === searchId) pendingFilter.current = null;
+        return stats;
+      })
+      .finally(() => pendingSearchEvents.delete(searchId));
+
+    if (change && "cleared" in change) {
+      void api.trackEvent(
+        "filters_cleared",
+        counts.then(({ resultsCount, dataMode }) => ({
+          search_id: searchId,
+          cleared_filter_count: change.cleared,
+          results_count_after: resultsCount,
+          active_filter_count: 0 as const,
+          data_mode: dataMode,
+        })),
+      );
+    } else if (change) {
+      void api.trackEvent(
+        "filter_applied",
+        counts.then(({ resultsCount, dataMode }) => ({
+          type: change.type,
+          ...(change.value !== undefined ? { value: change.value } : {}),
+          active: change.active,
+          ...(change.type === "query" ? { query_present: change.active } : {}),
+          search_id: searchId,
+          results_count_after: resultsCount,
+          active_filter_count: activeFilters,
+          active_filters: activeFilterDetails,
+          data_mode: dataMode,
+        })),
+      );
+    }
+    void api.trackEvent(
+      "search_completed",
+      counts.then(({ budgetCount, resultsCount, dataMode }) => ({
+        search_id: searchId,
+        budget,
+        sort,
+        budget_results_count: budgetCount,
+        results_count: resultsCount,
+        active_filter_count: activeFilters,
+        active_filters: activeFilterDetails,
+        query_present: Boolean(filters.query.trim()),
+        data_mode: dataMode,
+      })),
+    );
   }, [
     resultsReady,
+    partialResults,
     search.sid,
-    offers.data,
+    queryClient,
+    hasServerFilters,
+    loadedPage,
+    menuPeriod,
+    unfilteredCount,
     budget,
     sort,
     visibleOffers.length,
     activeFilters,
     activeFilterDetails,
-    filters.query,
-    dataMode,
+    filters,
+    visibleDataMode,
   ]);
 
   const toggleFilter = (
@@ -260,63 +431,68 @@ function CatalogPage() {
     current: readonly string[],
     value: string,
   ) => {
-    const next = toggleItem(current, value);
-    const searchId = setFilters({ [key]: joinList(next) });
-    const nextFilters: OfferFilters = {
-      ...filters,
-      categories: key === "cat" ? next : filters.categories,
-      brands: key === "brand" ? next : filters.brands,
-      hiddenBrands: key === "hide" ? next : filters.hiddenBrands,
-    };
-    trackFilterApplied({
-      offers: offers.data ?? [],
-      filters: nextFilters,
-      searchId,
-      type,
-      value,
-      active: next.includes(value),
-    });
+    const nextFilters =
+      key === "cat"
+        ? { ...filters, categories: toggleItem(current, value) }
+        : {
+            ...filters,
+            ...toggleBrandFilter(filters, key === "brand" ? "brands" : "hiddenBrands", value),
+          };
+    setFilters(
+      key === "cat"
+        ? { cat: joinList(nextFilters.categories) }
+        : { brand: joinList(nextFilters.brands), hide: joinList(nextFilters.hiddenBrands) },
+      { type, value, active: !current.includes(value) },
+    );
   };
 
   const toggleSoon = () => {
     const active = !filters.soon;
-    const searchId = setFilters({ soon: active ? 1 : undefined });
-    trackFilterApplied({
-      offers: offers.data ?? [],
-      filters: { ...filters, soon: active },
-      searchId,
-      type: "soon",
-      value: "soon",
-      active,
-    });
+    setFilters({ soon: active ? 1 : undefined }, { type: "soon", value: "soon", active });
+  };
+
+  const selectStation = (next: MetroStation | undefined, expanded = false) => {
+    const value = next ? `m-${next.id}` : undefined;
+    const wide = next && expanded ? 1 : undefined;
+    if (search.metro === value && search.metroWide === wide) return;
+
+    setFilters(
+      { metro: value, metroWide: wide },
+      { type: "metro", value: next?.id ?? station?.id, active: Boolean(next) },
+    );
   };
 
   const resetFilters = () => {
     if (activeFilters === 0) return;
-    const clearedFilterCount = activeFilters;
     setQueryInput("");
-    const searchId = setFilters({
-      q: undefined,
-      cat: undefined,
-      brand: undefined,
-      hide: undefined,
-      soon: undefined,
-    });
-    void api.trackEvent("filters_cleared", {
-      search_id: searchId,
-      cleared_filter_count: clearedFilterCount,
-      results_count_after: offers.data?.length ?? 0,
-      active_filter_count: 0,
-      data_mode: dataMode,
-    });
+    setFilters(
+      {
+        q: undefined,
+        cat: undefined,
+        brand: undefined,
+        hide: undefined,
+        soon: undefined,
+        metro: undefined,
+        metroWide: undefined,
+      },
+      { cleared: activeFilters },
+    );
   };
 
-  const back = { budget, sort };
+  const back = { budget, sort, metro: search.metro, metroWide: search.metroWide };
+  const expandedRadius = formatDistance(EXPANDED_METRO_RADIUS_METERS);
   const largerChips = copy.catalog.emptyChips.filter((chip) => chip.value > budget);
 
   return (
     <div className="mx-auto flex max-w-[1120px] flex-col gap-5 px-4 py-4 sm:py-6">
-      <section className="sticker grid grid-cols-1 gap-x-8 gap-y-3 rounded-[20px] bg-yellow p-4 sm:gap-y-4 sm:px-6 sm:py-5 lg:grid-cols-[minmax(0,1fr)_minmax(0,360px)] lg:items-center">
+      <section
+        className={cn(
+          "sticker grid grid-cols-1 gap-x-8 gap-y-3 rounded-[20px] bg-yellow p-4 sm:gap-y-4 sm:px-6 sm:py-5 lg:items-center",
+          hasMetro
+            ? "lg:grid-cols-[minmax(0,1fr)_minmax(0,480px)]"
+            : "lg:grid-cols-[minmax(0,1fr)_minmax(0,360px)]",
+        )}
+      >
         <div className="flex min-w-0 flex-col gap-2">
           <h1 className="text-[clamp(28px,3.5vw,44px)]">
             {typed !== null ? copy.catalog.title(typed) : copy.catalog.titleFallback}
@@ -331,6 +507,18 @@ function CatalogPage() {
             onChange={setInput}
             onSubmit={submit}
             onPick={pick}
+            metro={
+              hasMetro ? (
+                <MetroPicker
+                  stations={metroData?.stations ?? []}
+                  selected={station}
+                  loading={metroCatalog.isPending}
+                  failed={metroCatalog.isError}
+                  onSelect={selectStation}
+                  onRetry={() => void metroCatalog.refetch()}
+                />
+              ) : undefined
+            }
           />
         </div>
 
@@ -360,7 +548,7 @@ function CatalogPage() {
         onQueryChange={setQueryInput}
         categories={filters.categories}
         onToggleCategory={(value) => toggleFilter("cat", "category", filters.categories, value)}
-        brands={brands}
+        brands={brands ?? []}
         selectedBrands={filters.brands}
         hiddenBrands={filters.hiddenBrands}
         onToggleBrand={(value) => toggleFilter("brand", "brand", filters.brands, value)}
@@ -378,23 +566,59 @@ function CatalogPage() {
             ref={resultsHeading}
             tabIndex={-1}
             className="scroll-mt-4 font-display text-xl leading-snug font-bold"
+            data-price-ceiling={usingPagedCatalog ? loadedPage?.priceCeiling : undefined}
           >
-            {!isStale && offers.isSuccess
-              ? copy.catalog.found(visibleOffers.length, budget)
+            {resultsReady
+              ? partialResults
+                ? copy.catalog.firstPage(cardsToShow, budget)
+                : copy.catalog.found(visibleOffers.length, budget)
               : copy.catalog.resultsTitle}
           </h2>
           <SortToggle value={sort} onChange={(next) => apply(budget, next)} />
         </div>
+        {showMenuPeriod ? (
+          <p role="status" className="-mt-2 text-sm font-medium text-muted-foreground">
+            {copy.catalog.vkusnoMenu[menuPeriod]}
+          </p>
+        ) : null}
+        {station && metroData ? (
+          <div className="-mt-2 flex flex-wrap items-center gap-3">
+            <p className="min-w-0 flex-1 basis-64 text-sm font-medium text-muted-foreground">
+              {metroWide
+                ? copy.metro.expanded(expandedRadius)
+                : copy.metro.radius(
+                    formatDistance(metroData.rules.radiusMetersInclusive),
+                    formatDistance(metroData.rules.nearestLimitMetersExclusive),
+                  )}
+            </p>
+            <Button
+              type="button"
+              variant={metroWide ? "mint" : "outline"}
+              size="sm"
+              aria-pressed={metroWide}
+              onClick={() => selectStation(station, !metroWide)}
+            >
+              {copy.metro.expand(expandedRadius)}
+            </Button>
+          </div>
+        ) : null}
 
         <span role="status" className="sr-only">
           {isStale ? copy.catalog.loading : ""}
         </span>
 
-        {offers.isError ? (
+        {!usingPagedCatalog && offers.isError ? (
           <ErrorState title={copy.catalog.errorTitle} onRetry={() => void offers.refetch()} />
-        ) : offers.data === undefined ? (
+        ) : stationLoadFailed ? (
+          <ErrorState title={copy.metro.error} onRetry={() => void metroCatalog.refetch()} />
+        ) : brandLoadFailed ? (
+          <ErrorState
+            title={copy.catalog.errorTitle}
+            onRetry={() => void catalogBrands.refetch()}
+          />
+        ) : catalogOffers === undefined || waitingForFilters ? (
           <OfferGridSkeleton label={copy.catalog.loading} />
-        ) : offers.data.length === 0 ? (
+        ) : isEmpty ? (
           <div className={cn("transition-opacity", isStale && "opacity-50")}>
             {cheapestPrice !== null ? (
               <EmptyState
@@ -424,32 +648,67 @@ function CatalogPage() {
           </div>
         ) : visibleOffers.length === 0 ? (
           <div className={cn("transition-opacity", isStale && "opacity-50")}>
-            <EmptyState title={copy.filters.emptyTitle} hint={copy.filters.emptyHint}>
-              <Button variant="outline" onClick={resetFilters}>
-                {copy.filters.reset}
+            <EmptyState
+              title={station ? copy.metro.emptyTitle : copy.filters.emptyTitle}
+              hint={station ? copy.metro.emptyHint : copy.filters.emptyHint}
+            >
+              <Button
+                variant="outline"
+                onClick={station ? () => selectStation(undefined) : resetFilters}
+              >
+                {station ? copy.metro.any : copy.filters.reset}
               </Button>
             </EmptyState>
           </div>
         ) : (
-          <ul
-            aria-busy={isStale}
-            className={cn(
-              "grid grid-cols-1 gap-5 pt-[18px] transition-opacity sm:grid-cols-2 lg:grid-cols-3",
-              isStale && "opacity-50",
-            )}
-          >
-            {visibleOffers.map((offer, index) => (
-              <li key={offer.id}>
-                <OfferCard
-                  offer={offer}
-                  index={index}
-                  from="catalog"
-                  back={back}
-                  hideDemoBadge
-                />
-              </li>
-            ))}
-          </ul>
+          <>
+            <ul
+              aria-busy={isStale}
+              className={cn(
+                "grid grid-cols-1 gap-5 pt-[18px] transition-opacity sm:grid-cols-2 lg:grid-cols-3",
+                isStale && "opacity-50",
+              )}
+            >
+              {visibleOffers
+                .slice(0, cardsToShow)
+                .map(({ offer, combo, addressCount, distanceMeters }, index) => (
+                  <li key={offer.id}>
+                    <OfferCard
+                      offer={offer}
+                      index={index}
+                      from="catalog"
+                      back={back}
+                      hideDemoBadge
+                      combo={combo}
+                      addressCount={addressCount}
+                      metroDistance={distanceMeters}
+                    />
+                  </li>
+                ))}
+            </ul>
+            {(usingPagedCatalog ? catalogPages.hasNextPage : visibleOffers.length > cardsToShow) &&
+            !isStale ? (
+              <Button
+                type="button"
+                variant="outline"
+                className="self-center"
+                disabled={usingPagedCatalog && catalogPages.isFetching}
+                onClick={() => {
+                  if (usingPagedCatalog) {
+                    void catalogPages.fetchNextPage({ cancelRefetch: false });
+                  } else {
+                    setExpandedResults({ key: resultsKey, limit: cardsToShow + CARDS_PER_BATCH });
+                  }
+                }}
+              >
+                {usingPagedCatalog && catalogPages.isFetchingNextPage
+                  ? copy.catalog.loading
+                  : usingPagedCatalog && catalogPages.isFetchNextPageError
+                    ? copy.catalog.retryMore
+                    : copy.catalog.showMore}
+              </Button>
+            ) : null}
+          </>
         )}
       </section>
     </div>

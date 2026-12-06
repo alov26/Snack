@@ -1,3 +1,5 @@
+import { MAX_BUDGET } from "../config";
+import { listBrands } from "../filters";
 import { todayIso } from "../format";
 import { getMockOffers } from "./mockData";
 import {
@@ -136,13 +138,35 @@ function isActive(offer: Offer): boolean {
 }
 
 export const mockApi: Api = {
-  async listOffers({ maxPrice, sort }) {
+  async listOffers({ maxPrice, sort, brandIds, hiddenBrandIds }) {
     const mode = await respond("read");
     if (mode === "empty") return [];
     const direction = sort === "price_asc" ? 1 : -1;
     return getMockOffers()
-      .filter((offer) => isActive(offer) && offer.price <= maxPrice)
+      .filter(
+        (offer) =>
+          isActive(offer) &&
+          offer.price <= maxPrice &&
+          (!brandIds?.length || brandIds.includes(offer.brand.id)) &&
+          !hiddenBrandIds?.includes(offer.brand.id),
+      )
       .sort((a, b) => (a.price - b.price) * direction);
+  },
+
+  async listCatalogBrands(maxPrice) {
+    return listBrands(await mockApi.listOffers({ maxPrice, sort: "price_asc" }));
+  },
+
+  async listCatalogBudgetOffers(maxPrice, minPriceExclusive) {
+    const offers = await mockApi.listOffers({ maxPrice, sort: "price_asc" });
+    return minPriceExclusive === undefined
+      ? offers
+      : offers.filter(({ price }) => price > minPriceExclusive);
+  },
+
+  async findCheapestOfferPrice() {
+    const offers = await mockApi.listOffers({ maxPrice: MAX_BUDGET, sort: "price_asc" });
+    return offers[0]?.price ?? null;
   },
 
   async getOffer(id) {
@@ -178,19 +202,20 @@ export const mockApi: Api = {
 
   async trackEvent(name, params) {
     try {
+      const resolved = await params;
       const anonId = getAnonId();
       const event: StoredEvent = {
         id: uuid(),
         user_id: anonId,
         session_id: getSessionId(),
         name,
-        params: { ...params, data_mode: params.data_mode ?? "demo" },
+        params: { ...resolved, data_mode: resolved.data_mode ?? "demo" },
         created_at: new Date().toISOString(),
         is_test: true,
       };
       const events = [...readList(KEYS.events), event].slice(-MAX_STORED_EVENTS);
       storage().setItem(KEYS.events, JSON.stringify(events));
-      console.debug("[perekus:event]", name, params);
+      console.debug("[perekus:event]", name, resolved);
     } catch {
       // Аналитика никогда не должна ломать интерфейс.
     }

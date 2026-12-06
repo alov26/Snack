@@ -10,7 +10,6 @@ import { analyticsApi } from "./analyticsApi";
  */
 const apiMode = import.meta.env.VITE_API_MODE;
 const useMockApi = import.meta.env.DEV && apiMode !== "supabase";
-
 export const api: Api & typeof analyticsApi = {
   ...(useMockApi ? mockApi : supabaseApi),
   ...analyticsApi,
@@ -31,11 +30,19 @@ export type {
   AnalyticsFilter,
   Brand,
   CatalogDataMode,
+  CatalogOffersQuery,
+  CatalogPage,
+  CatalogPageQuery,
+  CatalogScope,
   Category,
   Channel,
   EventName,
   EventParams,
   FavoriteItem,
+  MetroCatalog,
+  MetroStation,
   Offer,
+  OfferAddress,
+  Point,
   SortOrder,
 } from "./types";

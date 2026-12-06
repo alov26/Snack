@@ -1,6 +1,9 @@
+import type { OfferFilters } from "../filters";
+import type { VkusnoMenuPeriod } from "../vkusnoMenu";
+
 export type Channel = "in_restaurant" | "app" | "delivery" | "takeaway";
 
-export type Category = "burgers" | "rolls" | "pizza" | "chicken" | "drinks" | "combo";
+export type Category = "burgers" | "rolls" | "pizza" | "chicken" | "drinks" | "combo" | "other";
 
 export interface Brand {
   id: string;
@@ -8,6 +11,16 @@ export interface Brand {
   logo_url: string | null;
   official_url: string;
   color?: string;
+}
+
+export interface OfferAddress {
+  address: string;
+  oldPrice: number | null;
+  sourceUrl?: string;
+  distanceMeters?: number;
+  menuAvailability?: string[];
+  availabilityNotes?: string[];
+  menuVariants?: { composition: string[]; sourceUrl: string; availability: string | null }[];
 }
 
 export interface Offer {
@@ -33,6 +46,9 @@ export interface Offer {
   /** ISO-дата. */
   checked_at: string;
   is_demo: boolean;
+  addresses?: OfferAddress[];
+  relatedOfferIds?: string[];
+  menuVariantCount?: number;
 }
 
 export interface FavoriteItem {
@@ -40,7 +56,55 @@ export interface FavoriteItem {
   saved_at: string;
 }
 
+export interface Point {
+  lat: number;
+  lng: number;
+}
+
+export interface MetroStation extends Point {
+  id: string;
+  name: string;
+  line: string;
+  color: string;
+}
+
+export interface MetroCatalog {
+  stations: MetroStation[];
+  offerDistancesByStation: ReadonlyMap<string, ReadonlyMap<string, number>>;
+  restaurantsByOffer: ReadonlyMap<string, readonly Point[]>;
+  rules: { radiusMetersInclusive: number; nearestLimitMetersExclusive: number };
+}
+
 export type SortOrder = "price_asc" | "price_desc";
+
+export interface CatalogScope {
+  brandIds?: readonly string[] | undefined;
+  hiddenBrandIds?: readonly string[] | undefined;
+  metro?: { stationId: string; expanded: boolean } | undefined;
+}
+
+export type CatalogOffersQuery = CatalogScope & { maxPrice: number; sort: SortOrder };
+
+export type CatalogPageQuery = Omit<CatalogScope, "metro"> & {
+  maxPrice: number;
+  pageSize: number;
+  menuPeriod: VkusnoMenuPeriod;
+  filters: Omit<OfferFilters, "metro">;
+};
+
+export interface CatalogPage {
+  offers: Offer[];
+  additionalPortions: Offer[];
+  loadedComboFamilies: Array<"stripsy" | "naggetsy">;
+  priceCeiling: number;
+  shownCount: number;
+  hasMore: boolean;
+}
+
+export interface CatalogBudgetStats {
+  count: number;
+  dataMode: CatalogDataMode;
+}
 
 export type EventName =
   | "catalog_opened"
@@ -71,7 +135,7 @@ export type EventParams = {
     data_mode?: CatalogDataMode;
   };
   filter_applied: {
-    type: "category" | "brand" | "hide_brand" | "soon" | "query";
+    type: "category" | "brand" | "hide_brand" | "soon" | "query" | "metro";
     value?: string;
     active: boolean;
     query_present?: boolean;
@@ -132,13 +196,37 @@ export class ApiError extends Error {
 
 export interface Api {
   /** Только действующие предложения (valid_to не в прошлом). */
-  listOffers(p: { maxPrice: number; sort: SortOrder }): Promise<Offer[]>;
+  listOffers(p: CatalogOffersQuery, signal?: AbortSignal): Promise<Offer[]>;
+  listCatalogPage?(
+    p: CatalogPageQuery,
+    previousPage?: CatalogPage,
+    signal?: AbortSignal,
+  ): Promise<CatalogPage>;
+  listCatalogBrands(maxPrice: number, signal?: AbortSignal): Promise<Brand[]>;
+  listCatalogBudgetOffers(
+    maxPrice: number,
+    minPriceExclusive?: number,
+    signal?: AbortSignal,
+  ): Promise<Offer[]>;
+  findCheapestOfferPrice(
+    menuPeriod: VkusnoMenuPeriod,
+    signal?: AbortSignal,
+  ): Promise<number | null>;
   /** null, если такой акции нет. */
-  getOffer(id: string): Promise<Offer | null>;
+  getOffer(
+    id: string,
+    metro?: string,
+    metroWide?: boolean,
+    menuPeriod?: VkusnoMenuPeriod,
+  ): Promise<Offer | null>;
+  getMetroCatalog?(): Promise<MetroCatalog>;
   listFavorites(): Promise<FavoriteItem[]>;
   /** Идемпотентно. */
   addFavorite(offerId: string): Promise<void>;
   removeFavorite(offerId: string): Promise<void>;
   /** Не бросает ошибок и не блокирует интерфейс. */
-  trackEvent<Name extends EventName>(name: Name, params: EventParams[Name]): Promise<void>;
+  trackEvent<Name extends EventName>(
+    name: Name,
+    params: EventParams[Name] | Promise<EventParams[Name]>,
+  ): Promise<void>;
 }

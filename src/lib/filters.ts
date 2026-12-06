@@ -2,7 +2,7 @@ import type { Brand, Category, Offer } from "./api";
 import { ENDING_SOON_DAYS } from "./config";
 import { daysLeft } from "./format";
 
-export const CATEGORIES: readonly Category[] = [
+export const CATEGORIES: readonly Exclude<Category, "other">[] = [
   "burgers",
   "rolls",
   "pizza",
@@ -19,6 +19,7 @@ export interface OfferFilters {
   brands: readonly string[];
   hiddenBrands: readonly string[];
   soon: boolean;
+  metro?: { id: string; distances: ReadonlyMap<string, number> } | undefined;
 }
 
 /** «a,b , a» -> ["a", "b"] */
@@ -38,6 +39,22 @@ export function joinList(items: readonly string[]): string | undefined {
 
 export function toggleItem(items: readonly string[], item: string): string[] {
   return items.includes(item) ? items.filter((other) => other !== item) : [...items, item];
+}
+
+type BrandFilters = Pick<OfferFilters, "brands" | "hiddenBrands">;
+
+export function toggleBrandFilter(
+  { brands, hiddenBrands }: BrandFilters,
+  key: keyof BrandFilters,
+  slug: string,
+): BrandFilters {
+  return {
+    brands: key === "brands" ? toggleItem(brands, slug) : brands.filter((other) => other !== slug),
+    hiddenBrands:
+      key === "hiddenBrands"
+        ? toggleItem(hiddenBrands, slug)
+        : hiddenBrands.filter((other) => other !== slug),
+  };
 }
 
 /** Имя сети для адреса страницы: «brand-a» -> «a». */
@@ -64,6 +81,7 @@ export function filterOffers(
 ): Offer[] {
   const query = normalize(filters.query);
   return offers.filter((offer) => {
+    if (filters.metro && !filters.metro.distances.has(offer.id)) return false;
     const slug = brandSlug(offer.brand);
     if (filters.hiddenBrands.includes(slug)) return false;
     if (filters.brands.length > 0 && !filters.brands.includes(slug)) return false;
@@ -92,6 +110,7 @@ export function countActiveFilters(filters: OfferFilters): number {
     filters.categories.length +
     filters.brands.length +
     filters.hiddenBrands.length +
-    (filters.soon ? 1 : 0)
+    (filters.soon ? 1 : 0) +
+    Number(Boolean(filters.metro))
   );
 }

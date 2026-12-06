@@ -2,6 +2,7 @@ import { createFileRoute, Link, useRouter } from "@tanstack/react-router";
 import {
   ArrowLeft,
   CalendarCheck,
+  ChevronDown,
   Clock,
   ExternalLink,
   ListChecks,
@@ -132,7 +133,12 @@ function OfferPage() {
           </EmptyState>
         </>
       ) : (
-        <OfferDetails offer={offer.data} searchId={search.sid} />
+        <OfferDetails
+          key={offer.data.id}
+          offer={offer.data}
+          searchId={search.sid}
+          hasMetro={!!search.metro}
+        />
       )}
     </div>
   );
@@ -158,7 +164,15 @@ function Section({
   );
 }
 
-function OfferDetails({ offer, searchId }: { offer: Offer; searchId?: string | undefined }) {
+function OfferDetails({
+  offer,
+  searchId,
+  hasMetro,
+}: {
+  offer: Offer;
+  searchId?: string | undefined;
+  hasMetro: boolean;
+}) {
   const left = daysLeft(offer.valid_to);
   const expired = left !== null && left < 0;
   const channels = offer.channels.map((channel) => copy.channels[channel]).join(", ");
@@ -173,6 +187,95 @@ function OfferDetails({ offer, searchId }: { offer: Offer; searchId?: string | u
       data_mode: offer.is_demo ? "demo" : "real",
     });
   };
+
+  const addressCount = new Set(addresses.map(({ address }) => address)).size;
+  const showAddressDisclosure = !hasMetro && addresses.length > 5;
+  const addressList =
+    addresses.length > 0 ? (
+      <ul
+        aria-label={copy.offer.addresses}
+        className="mt-2 list-disc space-y-1 pl-5 marker:text-ink"
+      >
+        {addresses.map(
+          ({
+            address,
+            composition,
+            price,
+            oldPrice,
+            sourceUrl,
+            distanceMeters,
+            menuAvailability,
+            availabilityNotes,
+            menuVariants,
+          }) => (
+            <li key={JSON.stringify([address, price])}>
+              <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+                <span>{address}</span>
+                {offer.priceRange && price !== undefined ? (
+                  <span className="text-sm font-semibold">{formatPrice(price)}</span>
+                ) : null}
+                {distanceMeters !== undefined ? (
+                  <span className="text-sm font-semibold">
+                    {copy.metro.distance(formatDistance(distanceMeters))}
+                  </span>
+                ) : null}
+                {offer.old_price === null && oldPrice !== null ? (
+                  <span className="text-sm text-muted-foreground">
+                    {copy.card.oldPrice} {formatPrice(oldPrice)}
+                  </span>
+                ) : null}
+              </div>
+              {sourceUrl && !expired ? (
+                <a
+                  href={sourceUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  onClick={trackLink}
+                  className="text-sm underline underline-offset-2"
+                >
+                  {copy.offer.restaurantMenu}
+                </a>
+              ) : null}
+              {availabilityNotes?.map((note) => (
+                <p key={note} className="text-sm text-muted-foreground">
+                  {note}
+                </p>
+              ))}
+              {composition && composition.join(", ") !== defaultComposition ? (
+                <p className="text-sm text-muted-foreground">{composition.join(", ")}</p>
+              ) : null}
+              {hasMenuVariants && menuVariants ? (
+                <ul className="mt-1 space-y-2 text-sm text-muted-foreground">
+                  {menuVariants.map(({ composition, sourceUrl, availability }) => (
+                    <li key={JSON.stringify([sourceUrl, composition, availability])}>
+                      <p>{composition.join(", ")}</p>
+                      {availability ? <p>{availability}</p> : null}
+                      {!expired ? (
+                        <a
+                          href={sourceUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          onClick={trackLink}
+                          className="underline underline-offset-2"
+                        >
+                          {copy.offer.variantSource}
+                        </a>
+                      ) : null}
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                menuAvailability?.map((note) => (
+                  <p key={note} className="text-sm text-muted-foreground">
+                    {note}
+                  </p>
+                ))
+              )}
+            </li>
+          ),
+        )}
+      </ul>
+    ) : null;
 
   return (
     <article className="sticker flex flex-col gap-6 rounded-[20px] bg-card p-5 sm:p-8">
@@ -200,112 +303,16 @@ function OfferDetails({ offer, searchId }: { offer: Offer; searchId?: string | u
           </p>
         </Section>
 
-        <Section title={copy.offer.where} icon={<MapPin {...iconProps} />}>
-          <p>
-            {channels}
-            {addresses.length === 0 ? (
-              <>
-                <br />
-                {copy.footer.city}: {offer.city ?? CITY_LABEL}
-              </>
-            ) : null}
-          </p>
-          {addresses.length > 0 ? (
-            <ul
-              aria-label={copy.offer.addresses}
-              className="mt-2 list-disc space-y-1 pl-5 marker:text-ink"
-            >
-              {addresses.map(
-                ({
-                  address,
-                  composition,
-                  price,
-                  oldPrice,
-                  sourceUrl,
-                  distanceMeters,
-                  menuAvailability,
-                  availabilityNotes,
-                  menuVariants,
-                }) => (
-                  <li key={JSON.stringify([address, price])}>
-                    <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
-                      <span>{address}</span>
-                      {offer.priceRange && price !== undefined ? (
-                        <span className="text-sm font-semibold">{formatPrice(price)}</span>
-                      ) : null}
-                      {distanceMeters !== undefined ? (
-                        <span className="text-sm font-semibold">
-                          {copy.metro.distance(formatDistance(distanceMeters))}
-                        </span>
-                      ) : null}
-                      {offer.old_price === null && oldPrice !== null ? (
-                        <span className="text-sm text-muted-foreground">
-                          {copy.card.oldPrice} {formatPrice(oldPrice)}
-                        </span>
-                      ) : null}
-                    </div>
-                    {sourceUrl && !expired ? (
-                      <a
-                        href={sourceUrl}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        onClick={trackLink}
-                        className="text-sm underline underline-offset-2"
-                      >
-                        {copy.offer.restaurantMenu}
-                      </a>
-                    ) : null}
-                    {availabilityNotes?.map((note) => (
-                      <p key={note} className="text-sm text-muted-foreground">
-                        {note}
-                      </p>
-                    ))}
-                    {composition && composition.join(", ") !== defaultComposition ? (
-                      <p className="text-sm text-muted-foreground">{composition.join(", ")}</p>
-                    ) : null}
-                    {hasMenuVariants && menuVariants ? (
-                      <ul className="mt-1 space-y-2 text-sm text-muted-foreground">
-                        {menuVariants.map(({ composition, sourceUrl, availability }) => (
-                          <li key={JSON.stringify([sourceUrl, composition, availability])}>
-                            <p>{composition.join(", ")}</p>
-                            {availability ? <p>{availability}</p> : null}
-                            {!expired ? (
-                              <a
-                                href={sourceUrl}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                onClick={trackLink}
-                                className="underline underline-offset-2"
-                              >
-                                {copy.offer.variantSource}
-                              </a>
-                            ) : null}
-                          </li>
-                        ))}
-                      </ul>
-                    ) : (
-                      menuAvailability?.map((note) => (
-                        <p key={note} className="text-sm text-muted-foreground">
-                          {note}
-                        </p>
-                      ))
-                    )}
-                  </li>
-                ),
-              )}
-            </ul>
+        <Section title={copy.offer.composition} icon={<ListChecks {...iconProps} />}>
+          <ul className="list-disc pl-5 marker:text-ink">
+            {offer.composition.map((item) => (
+              <li key={item}>{item}</li>
+            ))}
+          </ul>
+          {hasMenuVariants ? (
+            <p className="mt-1 text-sm text-muted-foreground">{copy.offer.compositionByAddress}</p>
           ) : null}
         </Section>
-
-        {!hasMenuVariants ? (
-          <Section title={copy.offer.composition} icon={<ListChecks {...iconProps} />}>
-            <ul className="list-disc pl-5 marker:text-ink">
-              {offer.composition.map((item) => (
-                <li key={item}>{item}</li>
-              ))}
-            </ul>
-          </Section>
-        ) : null}
 
         <Section title={copy.offer.conditions} icon={<ScrollText {...iconProps} />}>
           <p>{offer.conditions}</p>
@@ -344,6 +351,35 @@ function OfferDetails({ offer, searchId }: { offer: Offer; searchId?: string | u
         </div>
         {!expired ? <p className="text-sm text-muted-foreground">{copy.offer.sourceHint}</p> : null}
       </div>
+
+      <Section title={copy.offer.where} icon={<MapPin {...iconProps} />}>
+        <p>
+          {channels}
+          {addresses.length === 0 ? (
+            <>
+              <br />
+              {copy.footer.city}: {offer.city ?? CITY_LABEL}
+            </>
+          ) : null}
+        </p>
+        {showAddressDisclosure ? (
+          <details className="group mt-2">
+            <summary
+              className={cn(
+                buttonVariants({ variant: "outline", size: "sm" }),
+                "list-none [&::-webkit-details-marker]:hidden",
+              )}
+            >
+              <span className="group-open:hidden">{copy.offer.showAddresses(addressCount)}</span>
+              <span className="hidden group-open:inline">{copy.offer.hideAddresses}</span>
+              <ChevronDown {...iconProps} className="group-open:rotate-180" />
+            </summary>
+            {addressList}
+          </details>
+        ) : (
+          addressList
+        )}
+      </Section>
 
       {!expired ? (
         <div

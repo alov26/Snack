@@ -17,6 +17,7 @@ export interface OfferAddress {
   oldPrice: number | null;
   distanceMeters?: number;
   menuAvailability?: string[];
+  availabilityNotes?: string[];
   menuVariants?: { composition: string[]; sourceUrl: string; availability: string | null }[];
 }
 

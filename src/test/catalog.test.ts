@@ -221,7 +221,7 @@ describe("groupOffers", () => {
       price: 580,
       composition: ["Куриные крылышки (7 шт.)", "Картофель на выбор", "Напиток на выбор"],
       conditions:
-        "Комбо из меню предприятия «Вкусно — и точка» по адресу Москва, Манежная пл., д. 1.",
+        "Комбо из основного меню предприятия «Вкусно — и точка» по адресу Москва, Манежная пл., д. 1.",
       restrictions:
         "Цена относится к указанному варианту. Стоимость может меняться при изменении комплектации.",
       emoji: "🍗🍟",
@@ -273,6 +273,83 @@ describe("groupOffers", () => {
       old_price: null,
     };
   }
+
+  it("recognizes addresses with an omitted dot or a space before the city comma", () => {
+    const conditions = "Комбо из основного меню предприятия «Вкусно — и точка»";
+    const rows = [
+      { ...first, conditions: `${conditions} по адресу г Москва, ул Краснодарская, д. 71.` },
+      { ...second, conditions: `${conditions} по адресу г. Москва ,Лермонтовский пр-кт, д. 19.` },
+    ];
+    expect(groupOffers(rows)).toMatchObject([
+      {
+        addresses: [
+          { address: "Москва, ул Краснодарская, д. 71" },
+          { address: "Москва, Лермонтовский пр-кт, д. 19" },
+        ],
+      },
+    ]);
+  });
+
+  it("merges plain croissant aliases and keeps availability notes only at the relevant address", () => {
+    const note = "Наличие набора уточняйте в этом ресторане.";
+    const breakfast = "Завтрак до 10:00.";
+    const restriction = "Цена относится к указанному варианту.";
+    const firstLocation: Offer = {
+      ...first,
+      brand: { ...first.brand, id: "brand-vkusno-i-tochka" },
+      title: "Комбо с классическим круассаном · 474 г",
+      price: 205,
+      composition: ["Круассан классический", "Напиток Кафе на выбор"],
+      conditions: "Комбо из меню предприятия по адресу Москва, улица Первая, 1.",
+      restrictions: restriction,
+      source_url: "https://vkusnoitochka.ru/menu/kombo-obed_2/kombo-s-kruassanom",
+    };
+    const secondLocation: Offer = {
+      ...firstLocation,
+      id: second.id,
+      title: "Круассан и напиток Кафе · 474 г",
+      composition: ["Круассан", "Напиток Кафе на выбор"],
+      conditions: "Комбо из основного меню предприятия по адресу Москва, улица Вторая, 2.",
+      restrictions: `${breakfast} ${restriction} ${note}`,
+      source_url: `${firstLocation.source_url}_1`,
+    };
+
+    const cards = groupOffers([firstLocation, secondLocation]);
+    expect(cards).toHaveLength(1);
+    expect(cards[0]).toMatchObject({
+      restrictions: restriction,
+      relatedOfferIds: [firstLocation.id, secondLocation.id],
+      addresses: [
+        { address: "Москва, улица Первая, 1" },
+        { address: "Москва, улица Вторая, 2", availabilityNotes: [breakfast, note] },
+      ],
+    });
+    expect(cards[0]?.addresses?.[0]?.availabilityNotes).toBeUndefined();
+    expect(cards[0]?.menuVariantCount).toBeUndefined();
+    expect(groupOffers([firstLocation, { ...secondLocation, price: 208 }])).toHaveLength(2);
+    expect(
+      groupOffers([
+        firstLocation,
+        { ...secondLocation, composition: ["Круассан с шоколадом", "Напиток Кафе на выбор"] },
+      ]),
+    ).toHaveLength(2);
+  });
+
+  it("keeps strip portions together with the potato-choice wording from the regular release", () => {
+    const rows = [
+      portionOffer("Стрипсы", 3, 371),
+      portionOffer("Стрипсы", 5, 505),
+      portionOffer("Стрипсы", 7, 539),
+    ].map((row) => ({
+      ...row,
+      title: `${row.title}, картофель на выбор`,
+      conditions: row.conditions.replace("из меню", "из основного меню"),
+    }));
+
+    const cards = buildCatalogCards(rows);
+    expect(cards).toHaveLength(1);
+    expect(cards[0]?.combo?.portions.map((portion) => portion.quantity)).toEqual([3, 5, 7]);
+  });
 
   it("groups portions by combo with each exact price and its own addresses", () => {
     const strips3 = portionOffer("Стрипсы", 3, 371);

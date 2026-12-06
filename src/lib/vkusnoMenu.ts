@@ -4,11 +4,11 @@ import sharedOfferIds from "./api/data/vkusno-shared-menu-offers.json";
 export const VKUSNO_BRAND_ID = "brand-vkusno-i-tochka";
 export const VKUSNO_MENU_SWITCH_HOUR = 10;
 export const menuAvailabilityNote = /(?:^|\s+)(Публикуется для меню [^.\n]+\.)$/iu;
+export const breakfastAvailabilityNote = /^Завтрак до 10:00\./iu;
 
 export type VkusnoMenuPeriod = "breakfast" | "regular";
 
 const sharedOffers = new Set(sharedOfferIds);
-const breakfastOnly = /^Завтрак до 10:00\./iu;
 const breakfastPromotion = /^Только в этот день с \d{2}:\d{2} до 10:00[,.]/iu;
 const moscowTime = new Intl.DateTimeFormat("ru-RU", {
   timeZone: "Europe/Moscow",
@@ -39,7 +39,7 @@ export function isOfferInVkusnoMenu(offer: Offer, period: VkusnoMenuPeriod): boo
   if (offer.brand.id !== VKUSNO_BRAND_ID || offer.is_demo) return true;
 
   const restrictions = offer.restrictions ?? "";
-  if (breakfastOnly.test(restrictions) || breakfastPromotion.test(restrictions)) {
+  if (breakfastAvailabilityNote.test(restrictions) || breakfastPromotion.test(restrictions)) {
     return period === "breakfast";
   }
   if (sharedOffers.has(offer.id)) return true;

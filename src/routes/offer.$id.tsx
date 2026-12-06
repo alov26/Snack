@@ -204,7 +204,14 @@ function OfferDetails({ offer, searchId }: { offer: Offer; searchId?: string | u
               className="mt-2 list-disc space-y-1 pl-5 marker:text-ink"
             >
               {addresses.map(
-                ({ address, oldPrice, distanceMeters, menuAvailability, menuVariants }) => (
+                ({
+                  address,
+                  oldPrice,
+                  distanceMeters,
+                  menuAvailability,
+                  availabilityNotes,
+                  menuVariants,
+                }) => (
                   <li key={address}>
                     <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
                       <span>{address}</span>
@@ -219,6 +226,11 @@ function OfferDetails({ offer, searchId }: { offer: Offer; searchId?: string | u
                         </span>
                       ) : null}
                     </div>
+                    {availabilityNotes?.map((note) => (
+                      <p key={note} className="text-sm text-muted-foreground">
+                        {note}
+                      </p>
+                    ))}
                     {hasMenuVariants && menuVariants ? (
                       <ul className="mt-1 space-y-2 text-sm text-muted-foreground">
                         {menuVariants.map(({ composition, sourceUrl, availability }) => (

@@ -2,6 +2,7 @@ import type { CatalogBudgetStats, Offer, OfferAddress } from "./api/types";
 import { getOffersDataMode } from "./config";
 import { nearestOfferDistance } from "./metro";
 import {
+  breakfastAvailabilityNote,
   isOfferInVkusnoMenu,
   menuAvailabilityNote,
   VKUSNO_BRAND_ID,
@@ -19,7 +20,7 @@ function normalize(text: string) {
 
 // Адрес в проверенных форматах импорта расположен в конце текста условий.
 const addressCondition =
-  /^(?<conditions>(?:Комбо из меню|Выберите купон)[^\n]*?)\s+по адресу\s+(?<address>[^\n]+?)(?<suffix>\s+в приложении)?\.$/iu;
+  /^(?<conditions>(?:Комбо из (?:основного )?меню|Выберите купон)[^\n]*?)\s+по адресу\s+(?<address>[^\n]+?)(?<suffix>\s+в приложении)?\.$/iu;
 
 export function readOfferAddress(offer: Offer) {
   if (offer.is_demo || !offer.city) return null;
@@ -28,7 +29,10 @@ export function readOfferAddress(offer: Offer) {
   const { address, conditions, suffix } = match ?? {};
   if (!address || !conditions) return null;
 
-  const location = address.replace(/^(?:\d{6},\s*)?(?:г\.\s*)?/iu, "").trim();
+  const location = address
+    .replace(/^(?:\d{6},\s*)?(?:г(?:\.\s*|\s+))?/iu, "")
+    .trim()
+    .replace(/^([^,]+?)\s*,\s*/u, "$1, ");
   if (!normalize(location).startsWith(`${normalize(offer.city)},`)) return null;
 
   return { address: location, conditions: `${conditions}${suffix ?? ""}.` };
@@ -52,6 +56,28 @@ const regularComboPriceNote = normalize(
 
 function comparableComboRestrictions(restrictions: string) {
   return restrictions === testComboPriceNote ? regularComboPriceNote : restrictions;
+}
+
+function comparableComboConditions(conditions: string) {
+  return conditions.replace(/^комбо из основного меню(?=[ .]|$)/u, "комбо из меню");
+}
+
+const restaurantAvailabilityNote = /(?:^|\s+)(Наличие набора уточняйте в этом ресторане\.)$/iu;
+const croissantMenuTitles = new Set([
+  "комбо с круассаном · 474 г",
+  "комбо с классическим круассаном · 474 г",
+  "круассан и напиток кафе · 474 г",
+]);
+
+function isSamePlainCroissantCombo(offer: Offer, family: string | undefined, title: string) {
+  if (family !== "kombo-s-kruassanom" || !croissantMenuTitles.has(title)) return false;
+  const item = normalize(offer.composition[0] ?? "");
+  const drink = normalize(offer.composition[1] ?? "");
+  return (
+    offer.composition.length === 2 &&
+    (item === "круассан" || item === "круассан классический") &&
+    drink === "напиток кафе на выбор"
+  );
 }
 
 export function getMenuOfferFamily(offer: Offer): string | undefined {
@@ -81,25 +107,49 @@ export function groupOffers(
       continue;
     }
 
-    const conditions = normalize(location.conditions);
+    const menuFamily = getMenuOfferFamily(offer);
+    const normalizedConditions = normalize(location.conditions);
+    const conditions = menuFamily
+      ? comparableComboConditions(normalizedConditions)
+      : normalizedConditions;
     const coupon = conditions.startsWith("выберите купон ");
     const menuNote =
       offer.brand.id === VKUSNO_BRAND_ID
         ? (offer.restrictions ?? "").match(menuAvailabilityNote)
         : null;
     const menuAvailability = menuNote?.[1];
-    const sharedRestrictions = menuNote
-      ? offer.restrictions?.slice(0, menuNote.index).trim() || null
-      : offer.restrictions;
+    const restrictionsWithoutHours = (offer.restrictions ?? "").replace(menuNote?.[0] ?? "", "");
+    const restaurantNote = menuFamily
+      ? restrictionsWithoutHours.match(restaurantAvailabilityNote)
+      : null;
+    const breakfastNote = menuFamily
+      ? restrictionsWithoutHours.match(breakfastAvailabilityNote)
+      : null;
+    const availabilityNotes = [breakfastNote?.[0], restaurantNote?.[1]].filter(
+      (note): note is string => note !== undefined,
+    );
+    const sharedRestrictions =
+      restrictionsWithoutHours
+        .replace(restaurantNote?.[0] ?? "", "")
+        .replace(breakfastNote?.[0] ?? "", "")
+        .trim() || null;
     const restrictions = normalize(sharedRestrictions ?? "");
-    const menuFamily = getMenuOfferFamily(offer);
     const composition = compositionKey(offer.composition);
+    const title = normalize(offer.title);
+    const plainCroissant = isSamePlainCroissantCombo(offer, menuFamily, title);
+    const comparableComposition = plainCroissant
+      ? compositionKey(["круассан", "напиток кафе на выбор"])
+      : composition;
     const key = JSON.stringify([
       offer.brand.id,
       offer.city,
-      normalize(offer.title),
+      plainCroissant ? "комбо с круассаном · 474 г" : title,
       offer.price,
-      menuFamily ? normalize(offer.composition[0] ?? "") : composition,
+      plainCroissant
+        ? comparableComposition
+        : menuFamily
+          ? normalize(offer.composition[0] ?? "")
+          : composition,
       [...offer.channels].sort(),
       [...offer.categories].sort(),
       offer.valid_from,
@@ -125,6 +175,7 @@ export function groupOffers(
       oldPrice: offer.old_price,
       ...(distanceMeters !== undefined ? { distanceMeters } : {}),
       ...(menuAvailability ? { menuAvailability: [menuAvailability] } : {}),
+      ...(availabilityNotes.length ? { availabilityNotes } : {}),
       ...(variant ? { menuVariants: [variant] } : {}),
     };
     const group = groups.get(key);
@@ -137,7 +188,7 @@ export function groupOffers(
         addresses: [address],
         relatedOfferIds: [offer.id],
       };
-      groups.set(key, { card: first, compositions: new Set([composition]) });
+      groups.set(key, { card: first, compositions: new Set([comparableComposition]) });
       cards.push(first);
       continue;
     }
@@ -147,7 +198,7 @@ export function groupOffers(
     card.relatedOfferIds.push(offer.id);
     // Оставляем пометку о тестовой сумме, если она есть хотя бы у одного адреса.
     if (menuFamily && restrictions === testComboPriceNote) card.restrictions = sharedRestrictions;
-    compositions.add(composition);
+    compositions.add(comparableComposition);
     if (compositions.size > 1) card.menuVariantCount = compositions.size;
 
     const existingAddress = card.addresses.find(
@@ -166,6 +217,11 @@ export function groupOffers(
         existingAddress.menuAvailability = [
           ...(existingAddress.menuAvailability ?? []),
           menuAvailability,
+        ];
+      }
+      if (availabilityNotes.length) {
+        existingAddress.availabilityNotes = [
+          ...new Set([...(existingAddress.availabilityNotes ?? []), ...availabilityNotes]),
         ];
       }
       if (
@@ -218,8 +274,12 @@ function readComboPortion(offer: Offer): { family: ComboFamily; quantity: number
   const family = match[2] ? "stripsy" : "naggetsy";
   const quantity = Number(match[2] ?? match[3]);
   const item = family === "stripsy" ? "стрипсы" : "наггетсы";
+  const standardTitle = `${item} (${quantity} шт.) комбо · стандартный`;
+  const title = normalize(offer.title);
+  const potatoChoiceTitle =
+    family === "stripsy" && title === `${standardTitle}, картофель на выбор`;
   if (
-    normalize(offer.title) !== `${item} (${quantity} шт.) комбо · стандартный` ||
+    (title !== standardTitle && !potatoChoiceTitle) ||
     normalize(offer.composition[0] ?? "") !== `${item} (${quantity} шт.)`
   ) {
     return undefined;
@@ -260,7 +320,7 @@ export function buildCatalogCards(
       [...offer.categories].sort(),
       offer.valid_from,
       offer.valid_to,
-      normalize(offer.conditions),
+      comparableComboConditions(normalize(offer.conditions)),
       comparableComboRestrictions(normalize(offer.restrictions ?? "")),
     ]);
     let group = combos.get(key);

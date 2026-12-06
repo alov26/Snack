@@ -468,7 +468,8 @@ export const supabaseApi: Api & Required<Pick<Api, "listCatalogPage">> = {
             client_occurred_at: occurredAt,
             data_mode: dataMode,
           },
-          is_test: import.meta.env.VITE_ANALYTICS_IS_TEST === "true",
+          // События из предпросмотра и локального запуска не попадают в боевую аналитику.
+          is_test: import.meta.env.VITE_ANALYTICS_IS_TEST === "true" || import.meta.env.DEV,
         });
       } catch {
         // Analytics must never interrupt the UI.

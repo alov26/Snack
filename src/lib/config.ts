@@ -11,7 +11,10 @@ export function isCityKnown(label: string): boolean {
 
 export type AnalyticsDataMode = "demo" | "real" | "mixed";
 
-export const USE_MOCK_CATALOG = import.meta.env.DEV && import.meta.env.VITE_API_MODE !== "supabase";
+// Учебные карточки — только по явному VITE_API_MODE=mock и в тестах. Предпросмотр Lovable
+// (dev-сервер) работает с настоящим каталогом Supabase, как и опубликованный сайт.
+export const USE_MOCK_CATALOG =
+  import.meta.env.VITE_API_MODE === "mock" || import.meta.env.MODE === "test";
 const DEFAULT_DATA_MODE = USE_MOCK_CATALOG ? "demo" : "real";
 
 export function getOffersDataMode(offers: readonly Pick<Offer, "is_demo">[]): AnalyticsDataMode {

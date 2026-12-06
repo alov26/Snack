@@ -7,7 +7,7 @@ import { analyticsApi } from "./analyticsApi";
 /**
  * Единственная точка входа в данные. Компоненты и хуки импортируют только `api` отсюда.
  * VITE_API_MODE можно явно задать как "supabase" или "mock".
- * По умолчанию локальная разработка использует mock, production — Supabase.
+ * По умолчанию (в том числе в предпросмотре Lovable) используется Supabase; mock — только при VITE_API_MODE=mock.
  */
 export const api: Api & typeof analyticsApi = {
   ...(USE_MOCK_CATALOG ? mockApi : supabaseApi),

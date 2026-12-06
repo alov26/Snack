@@ -4,8 +4,8 @@ import { renderHook, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { expect, it, vi } from "vitest";
 
-import { useOffers } from "@/hooks/useOffers";
-import { api, type SortOrder } from "@/lib/api";
+import { catalogBudgetOffersOptions, useOffers } from "@/hooks/useOffers";
+import { api, type EventParams, type SortOrder } from "@/lib/api";
 import { getMockOffers } from "@/lib/api/mockData";
 import { readCatalogPages, supabaseApi } from "@/lib/api/supabaseApi";
 import * as supabaseClient from "@/lib/api/supabaseClient";
@@ -229,6 +229,111 @@ it("widens the price window after grouping and completes portions above the cuto
     });
     expect(buildCatalogCards(lastPage.offers)).toEqual(buildCatalogCards(rows));
   } finally {
+    clientSpy.mockRestore();
+  }
+});
+
+it("uses catalog rows already loaded and shares the full budget data across filters", async () => {
+  const [sample] = getMockOffers();
+  if (!sample) throw new Error("Missing mock offer");
+  const prefix = { offers: [{ ...sample, price: 100 }], priceCeiling: 150 };
+  const rest = [{ ...sample, id: "rest", price: 200 }];
+  const read = vi.spyOn(api, "listCatalogBudgetOffers").mockResolvedValue(rest);
+  const client = new QueryClient();
+  try {
+    const query = catalogBudgetOffersOptions(client, 500, prefix);
+    const expected = [...prefix.offers, ...rest];
+    expect(await client.fetchQuery(query)).toEqual(expected);
+    expect(await client.fetchQuery(catalogBudgetOffersOptions(client, 500))).toEqual(expected);
+    expect(read).toHaveBeenCalledExactlyOnceWith(500, 150, expect.any(AbortSignal));
+  } finally {
+    client.clear();
+    read.mockRestore();
+  }
+});
+
+it("keeps a quick card visit in the same analytics funnel as a deferred mixed search", async () => {
+  window.sessionStorage.clear();
+  const writes: Array<{ name: string; params: Record<string, unknown> }> = [];
+  const modes: string[] = [];
+  const fetch = vi.fn<typeof globalThis.fetch>(async (input, init) => {
+    const url = new URL(input instanceof Request ? input.url : input);
+    if (url.pathname.endsWith("/offers")) {
+      const mode = url.searchParams.get("is_demo") ?? "";
+      modes.push(mode);
+      return new Response(JSON.stringify([{ id: mode }]));
+    }
+    writes.push(JSON.parse(String(init?.body)));
+    return new Response(null, { status: 201 });
+  });
+  const client = createClient("https://example.com", "test-key", {
+    global: { fetch },
+    auth: { persistSession: false },
+  });
+  const clientSpy = vi.spyOn(supabaseClient, "getSupabaseClient").mockReturnValue(client);
+  const userSpy = vi
+    .spyOn(supabaseClient, "getSupabaseUserId")
+    .mockResolvedValue("catalog-test-user");
+  let resolveCounts!: (counts: EventParams["search_completed"]) => void;
+  const counts = new Promise<EventParams["search_completed"]>((resolve) => {
+    resolveCounts = resolve;
+  });
+  const searchEvent = {
+    search_id: "search",
+    budget: 1000,
+    sort: "price_asc",
+    budget_results_count: 6851,
+    results_count: 120,
+    active_filter_count: 1,
+    active_filters: [{ type: "brand", value: "rostics" }],
+    query_present: false,
+    data_mode: "real",
+  } satisfies EventParams["search_completed"];
+  const visitEvent = {
+    offer_id: "offer",
+    brand_id: "brand-rostics",
+    price: 100,
+    source: "catalog",
+    search_id: "search",
+    data_mode: "real",
+  } satisfies EventParams["offer_viewed"];
+  try {
+    await supabaseApi.trackEvent("catalog_opened", { page: "catalog", data_mode: "real" });
+    const search = supabaseApi.trackEvent("search_completed", counts);
+    const view = supabaseApi.trackEvent("offer_viewed", visitEvent);
+    await Promise.resolve();
+    expect(writes.map(({ name }) => name)).toEqual(["catalog_opened"]);
+    resolveCounts(searchEvent);
+    await Promise.all([search, view]);
+    expect(writes.map(({ name }) => name)).toEqual([
+      "catalog_opened",
+      "search_completed",
+      "offer_viewed",
+    ]);
+    expect(writes[1]?.params).toMatchObject({
+      ...searchEvent,
+      data_mode: "mixed",
+      event_data_mode: "real",
+      client_occurred_at: expect.any(String),
+    });
+    expect(writes.map(({ params }) => params["data_mode"])).toEqual(["mixed", "mixed", "mixed"]);
+    expect(modes.sort()).toEqual(["eq.false", "eq.true"]);
+
+    const unavailable = supabaseApi.trackEvent(
+      "search_completed",
+      Promise.reject(new Error("timeout")),
+    );
+    await Promise.all([unavailable, supabaseApi.trackEvent("offer_viewed", visitEvent)]);
+    expect(writes.map(({ name }) => name)).toEqual([
+      "catalog_opened",
+      "search_completed",
+      "offer_viewed",
+      "offer_viewed",
+    ]);
+  } finally {
+    resolveCounts(searchEvent);
+    window.sessionStorage.clear();
+    userSpy.mockRestore();
     clientSpy.mockRestore();
   }
 });

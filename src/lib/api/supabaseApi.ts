@@ -1,6 +1,5 @@
 import {
   buildCatalogCards,
-  getCatalogBudgetStats,
   getDodoProductSlug,
   getMenuOfferFamily,
   groupOffers,
@@ -18,6 +17,7 @@ import {
   ApiError,
   type Api,
   type Brand,
+  type CatalogDataMode,
   type CatalogScope,
   type FavoriteItem,
   type Offer,
@@ -41,6 +41,8 @@ const NEXT_PAGE_START_PRICE_STEP = 25;
 // Leave room for the SELECT, price, dates and other filters in the GET URL.
 const METRO_IDS_QUERY_BYTES = 5_500;
 const SESSION_ID_KEY = "perekus.supabase.session_id";
+const SESSION_DATA_MODE_KEY = "perekus.supabase.session_data_mode";
+const DATA_MODE_TIMEOUT_MS = 4_000;
 let eventWriteQueue: Promise<void> = Promise.resolve();
 
 type BrandRow = Omit<Brand, "color"> & { color: string | null };
@@ -171,6 +173,35 @@ function getSessionId(): string {
   const created = window.crypto.randomUUID();
   window.sessionStorage.setItem(SESSION_ID_KEY, created);
   return created;
+}
+
+async function getSessionDataMode(legacySession: boolean): Promise<CatalogDataMode> {
+  const stored = window.sessionStorage.getItem(SESSION_DATA_MODE_KEY);
+  if (stored === "real" || stored === "demo" || stored === "mixed") return stored;
+
+  let mode = DEFAULT_DATA_MODE;
+  if (!legacySession) {
+    const request = new AbortController();
+    const timer = setTimeout(() => request.abort(), DATA_MODE_TIMEOUT_MS);
+    const today = todayIso();
+    const findOffer = (demo: boolean) =>
+      activeCatalogQuery(MAX_BUDGET, "price_asc", today, undefined, "id")
+        .eq("is_demo", demo)
+        .limit(1)
+        .abortSignal(request.signal);
+    try {
+      const [demo, real] = await Promise.all([findOffer(true), findOffer(false)]);
+      if (demo.data?.length && real.data?.length) mode = "mixed";
+      else if (demo.data?.length && !real.error) mode = "demo";
+      else if (real.data?.length && !demo.error) mode = "real";
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  // The dashboard joins all steps in a session on this value.
+  window.sessionStorage.setItem(SESSION_DATA_MODE_KEY, mode);
+  return mode;
 }
 
 async function getMetroCatalog() {
@@ -305,23 +336,23 @@ export const supabaseApi: Api & Required<Pick<Api, "listCatalogPage">> = {
     return rows.map(toBrand).sort((a, b) => a.name.localeCompare(b.name, "ru"));
   },
 
-  async getCatalogBudgetStats(maxPrice, menuPeriod, signal) {
+  async listCatalogBudgetOffers(maxPrice, minPriceExclusive, signal) {
     const today = todayIso();
     const rows = await readCatalogPages<BudgetStatsRow>((from, to, count) => {
       const query = activeCatalogQuery(maxPrice, "price_asc", today, count, BUDGET_STATS_COLUMNS);
+      if (minPriceExclusive !== undefined) query.gt("price", minPriceExclusive);
       return (signal ? query.abortSignal(signal) : query)
         .range(from, to)
         .overrideTypes<BudgetStatsRow[], { merge: false }>();
     });
     // The grouping rules only use the brand ID and the fields in BUDGET_STATS_COLUMNS.
-    const offers = rows.map(({ brand_id, ...row }) => ({
+    return rows.map(({ brand_id, ...row }) => ({
       ...row,
       brand: { id: brand_id, name: "", logo_url: null, official_url: "" },
       emoji: null,
       old_price: null,
       checked_at: "",
     }));
-    return getCatalogBudgetStats(offers, menuPeriod);
   },
 
   async findCheapestOfferPrice(menuPeriod, signal) {
@@ -432,15 +463,36 @@ export const supabaseApi: Api & Required<Pick<Api, "listCatalogPage">> = {
   },
 
   async trackEvent(name, params) {
+    // Reserve the event's place immediately, even if its search counts are still loading.
+    const payload = Promise.resolve(params).catch(() => null);
+    const occurredAt = new Date().toISOString();
     const writeEvent = async () => {
       try {
+        const resolved = await payload;
+        if (resolved === null) return;
         const client = getSupabaseClient();
-        const userId = await getSupabaseUserId();
+        // Existing tabs may have sent catalog_opened under the build's configured mode.
+        const legacySession =
+          name !== "catalog_opened" &&
+          Boolean(window.sessionStorage.getItem(SESSION_ID_KEY)) &&
+          window.sessionStorage.getItem("perekus.catalog_opened") === "true";
+        const sessionId = getSessionId();
+        const [userId, dataMode] = await Promise.all([
+          getSupabaseUserId(),
+          getSessionDataMode(legacySession),
+        ]);
         await client.from("events").insert({
           user_id: userId,
-          session_id: getSessionId(),
+          session_id: sessionId,
           name,
-          params: { ...params, data_mode: params["data_mode"] ?? DEFAULT_DATA_MODE },
+          params: {
+            ...resolved,
+            ...(resolved.data_mode && resolved.data_mode !== dataMode
+              ? { event_data_mode: resolved.data_mode }
+              : {}),
+            client_occurred_at: occurredAt,
+            data_mode: dataMode,
+          },
           is_test: import.meta.env.VITE_ANALYTICS_IS_TEST === "true",
         });
       } catch {

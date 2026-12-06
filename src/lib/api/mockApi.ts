@@ -1,4 +1,3 @@
-import { getCatalogBudgetStats } from "../catalog";
 import { MAX_BUDGET } from "../config";
 import { listBrands } from "../filters";
 import { todayIso } from "../format";
@@ -158,9 +157,11 @@ export const mockApi: Api = {
     return listBrands(await mockApi.listOffers({ maxPrice, sort: "price_asc" }));
   },
 
-  async getCatalogBudgetStats(maxPrice, menuPeriod) {
+  async listCatalogBudgetOffers(maxPrice, minPriceExclusive) {
     const offers = await mockApi.listOffers({ maxPrice, sort: "price_asc" });
-    return getCatalogBudgetStats(offers, menuPeriod);
+    return minPriceExclusive === undefined
+      ? offers
+      : offers.filter(({ price }) => price > minPriceExclusive);
   },
 
   async findCheapestOfferPrice() {
@@ -201,19 +202,20 @@ export const mockApi: Api = {
 
   async trackEvent(name, params) {
     try {
+      const resolved = await params;
       const anonId = getAnonId();
       const event: StoredEvent = {
         id: uuid(),
         user_id: anonId,
         session_id: getSessionId(),
         name,
-        params: { ...params, data_mode: params.data_mode ?? "demo" },
+        params: { ...resolved, data_mode: resolved.data_mode ?? "demo" },
         created_at: new Date().toISOString(),
         is_test: true,
       };
       const events = [...readList(KEYS.events), event].slice(-MAX_STORED_EVENTS);
       storage().setItem(KEYS.events, JSON.stringify(events));
-      console.debug("[perekus:event]", name, params);
+      console.debug("[perekus:event]", name, resolved);
     } catch {
       // Аналитика никогда не должна ломать интерфейс.
     }

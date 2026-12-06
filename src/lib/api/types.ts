@@ -203,11 +203,11 @@ export interface Api {
     signal?: AbortSignal,
   ): Promise<CatalogPage>;
   listCatalogBrands(maxPrice: number, signal?: AbortSignal): Promise<Brand[]>;
-  getCatalogBudgetStats(
+  listCatalogBudgetOffers(
     maxPrice: number,
-    menuPeriod: VkusnoMenuPeriod,
+    minPriceExclusive?: number,
     signal?: AbortSignal,
-  ): Promise<CatalogBudgetStats>;
+  ): Promise<Offer[]>;
   findCheapestOfferPrice(
     menuPeriod: VkusnoMenuPeriod,
     signal?: AbortSignal,
@@ -225,5 +225,8 @@ export interface Api {
   addFavorite(offerId: string): Promise<void>;
   removeFavorite(offerId: string): Promise<void>;
   /** Не бросает ошибок и не блокирует интерфейс. */
-  trackEvent<Name extends EventName>(name: Name, params: EventParams[Name]): Promise<void>;
+  trackEvent<Name extends EventName>(
+    name: Name,
+    params: EventParams[Name] | Promise<EventParams[Name]>,
+  ): Promise<void>;
 }

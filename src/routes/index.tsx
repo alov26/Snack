@@ -12,7 +12,7 @@ import { EmptyState, ErrorState } from "@/components/States";
 import { Button } from "@/components/ui/button";
 import { useMetroCatalog } from "@/hooks/useMetroCatalog";
 import {
-  catalogBudgetStatsOptions,
+  catalogBudgetOffersOptions,
   useCatalogBrands,
   useCheapestOfferPrice,
   useCatalogPages,
@@ -22,13 +22,12 @@ import { useVkusnoMenuPeriod } from "@/hooks/useVkusnoMenuPeriod";
 import {
   api,
   type AnalyticsFilter,
-  type CatalogDataMode,
   type EventParams,
   type MetroStation,
   type SortOrder,
 } from "@/lib/api";
 import { validateBudget } from "@/lib/budget";
-import { buildCatalogCards } from "@/lib/catalog";
+import { buildCatalogCards, getCatalogBudgetStats } from "@/lib/catalog";
 import {
   DEBOUNCE_MS,
   DEFAULT_BUDGET,
@@ -54,6 +53,7 @@ import { cn } from "@/lib/utils";
 import { isOfferInVkusnoMenu, VKUSNO_BRAND_ID } from "@/lib/vkusnoMenu";
 
 const CARDS_PER_BATCH = 48;
+const pendingSearchEvents = new Set<string>();
 
 function describeActiveFilters(filters: OfferFilters): AnalyticsFilter[] {
   return [
@@ -281,21 +281,12 @@ function CatalogPage() {
     !isStale &&
     isValid &&
     !filterLoadFailed;
-  // Аналитике нужен полный счётчик по бюджету. Эта загрузка начинается после карточек.
   const queryClient = useQueryClient();
-  const budgetStats = useQuery({
-    ...catalogBudgetStatsOptions(queryClient, budget, menuPeriod),
-    enabled: hasServerFilters && resultsReady && !usingPagedCatalog,
-  });
   const unfilteredCount = useMemo(
     () =>
       hasServerFilters || partialResults ? undefined : buildCatalogCards(availableOffers).length,
     [availableOffers, hasServerFilters, partialResults],
   );
-  const budgetResultsCount = hasServerFilters ? budgetStats.data?.count : unfilteredCount;
-  const isEmpty = resultsReady && budgetResultsCount === 0;
-  const cheapest = useCheapestOfferPrice(menuPeriod, isEmpty);
-  const cheapestPrice = cheapest.data ?? null;
 
   const showMenuPeriod = brands?.some(
     (brand) =>
@@ -308,6 +299,17 @@ function CatalogPage() {
     () => buildCatalogCards(filterOffers(availableOffers, filters), filters.metro?.distances),
     [availableOffers, filters],
   );
+  const checkEmptyBudget = resultsReady && hasServerFilters && visibleOffers.length === 0;
+  const emptyBudgetCount = useQuery({
+    ...catalogBudgetOffersOptions(queryClient, budget),
+    enabled: checkEmptyBudget,
+    select: (rows) =>
+      checkEmptyBudget ? getCatalogBudgetStats(rows, menuPeriod).count : undefined,
+  });
+  const budgetResultsCount = hasServerFilters ? emptyBudgetCount.data : unfilteredCount;
+  const isEmpty = resultsReady && budgetResultsCount === 0;
+  const cheapest = useCheapestOfferPrice(menuPeriod, isEmpty);
+  const cheapestPrice = cheapest.data ?? null;
   const activeFilterDetails = useMemo(() => describeActiveFilters(filters), [filters]);
   const visibleDataMode = getOffersDataMode(availableOffers);
 
@@ -326,71 +328,92 @@ function CatalogPage() {
     return () => window.clearTimeout(timer);
   }, [queryInput, urlQuery, setFilters]);
 
-  const lastSearch = useRef<string | null>(null);
   useEffect(() => {
     const searchId = search.sid;
-    if (!resultsReady || usingPagedCatalog || !searchId || lastSearch.current === searchId) return;
+    if (!resultsReady || !searchId || pendingSearchEvents.has(searchId)) return;
     const completedKey = `perekus.search_completed.${searchId}`;
     if (window.sessionStorage.getItem(completedKey) === "true") return;
-    lastSearch.current = searchId;
+    pendingSearchEvents.add(searchId);
 
     const pending = pendingFilter.current;
     const change = pending?.searchId === searchId ? pending.change : undefined;
-    const track = (count: number, dataMode: CatalogDataMode) => {
-      if (window.sessionStorage.getItem(completedKey) === "true") return;
-      window.sessionStorage.setItem(completedKey, "true");
-      if (pendingFilter.current?.searchId === searchId) pendingFilter.current = null;
+    const getCounts = async () => {
+      if (!hasServerFilters && !partialResults) {
+        return {
+          budgetCount: unfilteredCount ?? visibleOffers.length,
+          resultsCount: visibleOffers.length,
+          dataMode: visibleDataMode,
+        };
+      }
 
-      if (change && "cleared" in change) {
-        void api.trackEvent("filters_cleared", {
+      const prefix = partialResults && !hasServerFilters ? loadedPage : undefined;
+      const rows = await queryClient.fetchQuery(
+        catalogBudgetOffersOptions(queryClient, budget, prefix),
+      );
+      const { count, dataMode } = getCatalogBudgetStats(rows, menuPeriod);
+      const resultsCount = partialResults
+        ? activeFilters > 0
+          ? getCatalogBudgetStats(filterOffers(rows, filters), menuPeriod).count
+          : count
+        : visibleOffers.length;
+      return { budgetCount: count, resultsCount, dataMode };
+    };
+    const counts = getCounts()
+      .then((stats) => {
+        window.sessionStorage.setItem(completedKey, "true");
+        if (pendingFilter.current?.searchId === searchId) pendingFilter.current = null;
+        return stats;
+      })
+      .finally(() => pendingSearchEvents.delete(searchId));
+
+    if (change && "cleared" in change) {
+      void api.trackEvent(
+        "filters_cleared",
+        counts.then(({ resultsCount, dataMode }) => ({
           search_id: searchId,
           cleared_filter_count: change.cleared,
-          results_count_after: visibleOffers.length,
-          active_filter_count: 0,
+          results_count_after: resultsCount,
+          active_filter_count: 0 as const,
           data_mode: dataMode,
-        });
-      } else if (change) {
-        void api.trackEvent("filter_applied", {
+        })),
+      );
+    } else if (change) {
+      void api.trackEvent(
+        "filter_applied",
+        counts.then(({ resultsCount, dataMode }) => ({
           type: change.type,
           ...(change.value !== undefined ? { value: change.value } : {}),
           active: change.active,
           ...(change.type === "query" ? { query_present: change.active } : {}),
           search_id: searchId,
-          results_count_after: visibleOffers.length,
+          results_count_after: resultsCount,
           active_filter_count: activeFilters,
           active_filters: activeFilterDetails,
           data_mode: dataMode,
-        });
-      }
-      void api.trackEvent("search_completed", {
+        })),
+      );
+    }
+    void api.trackEvent(
+      "search_completed",
+      counts.then(({ budgetCount, resultsCount, dataMode }) => ({
         search_id: searchId,
         budget,
         sort,
-        budget_results_count: count,
-        results_count: visibleOffers.length,
+        budget_results_count: budgetCount,
+        results_count: resultsCount,
         active_filter_count: activeFilters,
         active_filters: activeFilterDetails,
         query_present: Boolean(filters.query.trim()),
         data_mode: dataMode,
-      });
-    };
-
-    if (hasServerFilters) {
-      void queryClient
-        .fetchQuery(catalogBudgetStatsOptions(queryClient, budget, menuPeriod))
-        .then(({ count, dataMode }) => track(count, dataMode))
-        .catch(() => {
-          if (lastSearch.current === searchId) lastSearch.current = null;
-        });
-    } else if (unfilteredCount !== undefined) {
-      track(unfilteredCount, visibleDataMode);
-    }
+      })),
+    );
   }, [
     resultsReady,
-    usingPagedCatalog,
+    partialResults,
     search.sid,
     queryClient,
     hasServerFilters,
+    loadedPage,
     menuPeriod,
     unfilteredCount,
     budget,
@@ -398,7 +421,7 @@ function CatalogPage() {
     visibleOffers.length,
     activeFilters,
     activeFilterDetails,
-    filters.query,
+    filters,
     visibleDataMode,
   ]);
 

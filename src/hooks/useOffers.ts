@@ -15,11 +15,12 @@ import {
   type CatalogPageQuery,
   type Offer,
 } from "@/lib/api";
-import { getCatalogBudgetStats } from "@/lib/catalog";
+import { todayIso } from "@/lib/format";
 import type { VkusnoMenuPeriod } from "@/lib/vkusnoMenu";
 import { queryKeys } from "./queryKeys";
 
 const CATALOG_STALE_TIME_MS = 60_000;
+const BUDGET_OFFERS_TIMEOUT_MS = 45_000;
 
 export function useOffers(params: CatalogOffersQuery, enabled = true) {
   const { maxPrice, sort, ...scope } = params;
@@ -79,20 +80,32 @@ export function useCatalogBrands(maxPrice: number, enabled: boolean) {
   });
 }
 
-export function catalogBudgetStatsOptions(
+export function catalogBudgetOffersOptions(
   client: QueryClient,
   maxPrice: number,
-  menuPeriod: VkusnoMenuPeriod,
+  prefix?: Pick<CatalogPage, "offers" | "priceCeiling">,
 ) {
   return queryOptions({
-    queryKey: queryKeys.catalogBudgetStats(maxPrice, menuPeriod),
-    queryFn: () => {
+    queryKey: queryKeys.catalogBudgetOffers(maxPrice, todayIso()),
+    queryFn: async () => {
       const cached = client.getQueryState<Offer[]>(queryKeys.offers(maxPrice));
       if (cached?.data && Date.now() - cached.dataUpdatedAt < CATALOG_STALE_TIME_MS) {
-        return getCatalogBudgetStats(cached.data, menuPeriod);
+        return cached.data;
       }
-      // A completed search can still need its analytics count after opening a card.
-      return api.getCatalogBudgetStats(maxPrice, menuPeriod);
+
+      // Keep counting after navigation to an offer, with a deadline for the event queue.
+      const request = new AbortController();
+      const timeout = setTimeout(() => request.abort(), BUDGET_OFFERS_TIMEOUT_MS);
+      try {
+        const remaining = await api.listCatalogBudgetOffers(
+          maxPrice,
+          prefix?.priceCeiling,
+          request.signal,
+        );
+        return prefix ? [...prefix.offers, ...remaining] : remaining;
+      } finally {
+        clearTimeout(timeout);
+      }
     },
     staleTime: CATALOG_STALE_TIME_MS,
   });

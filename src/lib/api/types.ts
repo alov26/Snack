@@ -16,6 +16,7 @@ export interface Brand {
 
 export interface OfferAddress {
   address: string;
+  composition?: string[];
   price?: number;
   oldPrice: number | null;
   sourceUrl?: string;

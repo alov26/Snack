@@ -163,6 +163,7 @@ function OfferDetails({ offer, searchId }: { offer: Offer; searchId?: string | u
   const expired = left !== null && left < 0;
   const channels = offer.channels.map((channel) => copy.channels[channel]).join(", ");
   const addresses = offer.addresses ?? [];
+  const defaultComposition = offer.composition.join(", ");
   const hasMenuVariants = (offer.menuVariantCount ?? 0) > 1;
   const trackLink = () => {
     void api.trackEvent("offer_link_clicked", {
@@ -217,6 +218,7 @@ function OfferDetails({ offer, searchId }: { offer: Offer; searchId?: string | u
               {addresses.map(
                 ({
                   address,
+                  composition,
                   price,
                   oldPrice,
                   sourceUrl,
@@ -258,6 +260,9 @@ function OfferDetails({ offer, searchId }: { offer: Offer; searchId?: string | u
                         {note}
                       </p>
                     ))}
+                    {composition && composition.join(", ") !== defaultComposition ? (
+                      <p className="text-sm text-muted-foreground">{composition.join(", ")}</p>
+                    ) : null}
                     {hasMenuVariants && menuVariants ? (
                       <ul className="mt-1 space-y-2 text-sm text-muted-foreground">
                         {menuVariants.map(({ composition, sourceUrl, availability }) => (

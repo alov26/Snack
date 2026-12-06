@@ -1,0 +1,143 @@
+--- a/src/lib/catalog.ts
++++ b/src/lib/catalog.ts
+@@ -104,6 +104,24 @@
+   return /^https:\/\/dodopizza\.ru\/[a-z0-9-]+\/[a-z0-9_-]+\/product\/([a-z0-9-]+)$/u.exec(
+     offer.source_url,
+   )?.[1];
++}
++
++const rosticsCouponSources = [
++  ["5567", "130722", "1272025"],
++  ["6536", "133480", "1269321"],
++  ["7136", "234332", "1269359"],
++  ["8594", "1095963", "1096115"],
++].map(([code, ...productIds]) => ({
++  code,
++  urls: productIds.map((id) => `https://rostics.ru/product/${id}`),
++}));
++
++export function getRosticsCouponSources(offer: Offer): readonly string[] | undefined {
++  if (offer.brand.id !== "brand-rostics") return undefined;
++  const code = /^выберите купон (\d+) /u.exec(normalize(offer.conditions))?.[1];
++  return rosticsCouponSources.find(
++    (coupon) => coupon.code === code && coupon.urls.includes(offer.source_url),
++  )?.urls;
+ }
+
+ function compositionKey(composition: readonly string[]) {
+@@ -146,6 +164,7 @@
+
+     const menuFamily = getMenuOfferFamily(offer);
+     const dodoProduct = getDodoProductSlug(offer);
++    const couponSources = getRosticsCouponSources(offer);
+     const normalizedConditions = normalize(location.conditions);
+     const conditions = menuFamily
+       ? comparableComboConditions(normalizedConditions)
+@@ -213,7 +232,7 @@
+         : coupon && couponAvailabilityNotes.has(restrictions)
+           ? "даты действия не опубликованы"
+           : restrictions,
+-      dodoProduct ?? menuFamily ?? offer.source_url,
++      dodoProduct ?? menuFamily ?? couponSources?.[0] ?? offer.source_url,
+     ]);
+     const variant = menuFamily
+       ? {
+@@ -230,7 +249,7 @@
+       ...(miniChicken && composition === miniChickenFixed
+         ? { composition: offer.composition }
+         : {}),
+-      ...(dodoProduct ? { sourceUrl: offer.source_url } : {}),
++      ...(dodoProduct || couponSources ? { sourceUrl: offer.source_url } : {}),
+       ...(distanceMeters !== undefined ? { distanceMeters } : {}),
+       ...(menuAvailability ? { menuAvailability: [menuAvailability] } : {}),
+       ...(availabilityNotes.length ? { availabilityNotes } : {}),
+--- a/src/lib/api/supabaseApi.ts
++++ b/src/lib/api/supabaseApi.ts
+@@ -2,6 +2,7 @@
+   buildCatalogCards,
+   getDodoProductSlug,
+   getMenuOfferFamily,
++  getRosticsCouponSources,
+   groupOffers,
+   readComboPortion,
+   readOfferAddress,
+@@ -199,10 +200,13 @@
+ }
+
+ function priceSourceFilter(offer: Offer): string {
++  const couponSources = getRosticsCouponSources(offer);
+   const { operator, value } = priceSource(offer);
+   const criteria = [
+     `brand_id.eq.${JSON.stringify(offer.brand.id)}`,
+-    `source_url.${operator}.${JSON.stringify(value)}`,
++    couponSources
++      ? `source_url.in.(${couponSources.map((url) => JSON.stringify(url)).join(",")})`
++      : `source_url.${operator}.${JSON.stringify(value)}`,
+   ];
+   // These sources are chain menus. A number in the product title narrows the candidates
+   // without excluding any title that can match the grouping key.
+@@ -489,6 +493,7 @@
+     }
+
+     const range = metro ? undefined : priceRange;
++    const couponSources = getRosticsCouponSources(offer);
+     const { operator, value } = priceSource(offer);
+     const related = await readPages<OfferRow>((from, to) => {
+       const query = client
+@@ -501,7 +506,9 @@
+
+       if (range) query.lte("price", range.budget);
+       else query.eq("price", offer.price);
+-      if (range || operator === "eq" || getDodoProductSlug(offer)) {
++      if (couponSources) {
++        query.in("source_url", couponSources);
++      } else if (range || operator === "eq" || getDodoProductSlug(offer)) {
+         query.filter("source_url", operator, value);
+       }
+
+--- a/src/test/catalog.test.ts
++++ b/src/test/catalog.test.ts
+@@ -76,6 +76,43 @@
+     expect(groupOffers(nearby)).toMatchObject([
+       { id: second.id, addresses: [{ address: "Москва, улица Вторая, 2" }] },
+     ]);
++  });
++
++  it("groups verified ROSTIC’S coupon sources while retaining store prices and links", () => {
++    const coupon: Offer = {
++      ...first,
++      brand: { ...first.brand, id: "brand-rostics" },
++      title: "Ростмастер и картошка",
++      composition: ["Ростмастер", "Картофель Фри средний"],
++      conditions:
++        "Выберите купон 6536 в приложении или в киоске ROSTIC’S по адресу Москва, улица Первая, 1.",
++      source_url: "https://rostics.ru/product/133480",
++    };
++    const alternate = {
++      ...coupon,
++      id: "alternate",
++      price: 145,
++      conditions: coupon.conditions.replace("Первая, 1", "Вторая, 2"),
++      source_url: "https://rostics.ru/product/1269321",
++    };
++    const differentCoupon = {
++      ...alternate,
++      id: "different",
++      conditions: alternate.conditions.replace("6536", "6537"),
++    };
++    const cards = groupOffers([coupon, alternate, differentCoupon], undefined, true);
++
++    expect(cards).toHaveLength(2);
++    expect(cards[0]).toMatchObject({
++      relatedOfferIds: ["first", "alternate"],
++      priceRange: { min: 133, max: 145 },
++      addresses: [
++        { price: 133, sourceUrl: coupon.source_url },
++        { price: 145, sourceUrl: alternate.source_url },
++      ],
++    });
++    expect(groupOffers([coupon, alternate])).toHaveLength(2);
++    expect(groupOffers([coupon, { ...alternate, price: coupon.price }])).toHaveLength(1);
+   });
+
+   it("groups the ROSTIC’S mini chicken combo and preserves its restaurant-specific sides", () => {

@@ -106,9 +106,38 @@ export function getDodoProductSlug(offer: Offer): string | undefined {
   )?.[1];
 }
 
+const rosticsCouponSources = [
+  ["5567", "130722", "1272025"],
+  ["6536", "133480", "1269321"],
+  ["7136", "234332", "1269359"],
+  ["8594", "1095963", "1096115"],
+].map(([code, ...productIds]) => ({
+  code,
+  urls: productIds.map((id) => `https://rostics.ru/product/${id}`),
+}));
+
+export function getRosticsCouponSources(offer: Offer): readonly string[] | undefined {
+  if (offer.brand.id !== "brand-rostics") return undefined;
+  const code = /^выберите купон (\d+) /u.exec(normalize(offer.conditions))?.[1];
+  return rosticsCouponSources.find(
+    (coupon) => coupon.code === code && coupon.urls.includes(offer.source_url),
+  )?.urls;
+}
+
 function compositionKey(composition: readonly string[]) {
   return JSON.stringify(composition.map(normalize).sort());
 }
+
+const miniChickenChoice = compositionKey([
+  "Чикен мини-бургер",
+  "Малый картофель на выбор",
+  "Напиток на выбор 0,3",
+]);
+const miniChickenFixed = compositionKey([
+  "Чикен мини-бургер",
+  "Картофель фри малый",
+  "Напиток 0,3",
+]);
 
 export function groupOffers(
   offers: readonly Offer[],
@@ -135,6 +164,7 @@ export function groupOffers(
 
     const menuFamily = getMenuOfferFamily(offer);
     const dodoProduct = getDodoProductSlug(offer);
+    const couponSources = getRosticsCouponSources(offer);
     const normalizedConditions = normalize(location.conditions);
     const conditions = menuFamily
       ? comparableComboConditions(normalizedConditions)
@@ -168,12 +198,20 @@ export function groupOffers(
         ? offer.title.replace(/\s*·\s*от\s*[\d\s]+₽\s*$/iu, "").trim()
         : offer.title;
     const title = normalize(productTitle);
+    // One ROSTIC’S product is listed with fixed sides at one restaurant.
+    const miniChicken =
+      offer.brand.id === "brand-rostics" &&
+      offer.source_url === "https://rostics.ru/product/1729447" &&
+      title === "мини чикен комбо" &&
+      (composition === miniChickenChoice || composition === miniChickenFixed);
     // Keep the per-price options and favorite buttons that already exist for these portions.
     const combinePrices = mergePrices && !getComboPortion(offer, menuFamily);
     const plainCroissant = isSamePlainCroissantCombo(offer, menuFamily, title);
     const comparableComposition = plainCroissant
       ? compositionKey(["круассан", "напиток кафе на выбор"])
-      : composition;
+      : miniChicken
+        ? miniChickenChoice
+        : composition;
     const key = JSON.stringify([
       offer.brand.id,
       offer.city,
@@ -183,7 +221,7 @@ export function groupOffers(
         ? comparableComposition
         : menuFamily
           ? normalize(offer.composition[0] ?? "")
-          : composition,
+          : comparableComposition,
       [...offer.channels].sort(),
       [...offer.categories].sort(),
       offer.valid_from,
@@ -194,7 +232,7 @@ export function groupOffers(
         : coupon && couponAvailabilityNotes.has(restrictions)
           ? "даты действия не опубликованы"
           : restrictions,
-      dodoProduct ?? menuFamily ?? offer.source_url,
+      dodoProduct ?? menuFamily ?? couponSources?.[0] ?? offer.source_url,
     ]);
     const variant = menuFamily
       ? {
@@ -208,7 +246,10 @@ export function groupOffers(
       address: location.address,
       ...(combinePrices ? { price: offer.price } : {}),
       oldPrice: offer.old_price,
-      ...(dodoProduct ? { sourceUrl: offer.source_url } : {}),
+      ...(miniChicken && composition === miniChickenFixed
+        ? { composition: offer.composition }
+        : {}),
+      ...(dodoProduct || couponSources ? { sourceUrl: offer.source_url } : {}),
       ...(distanceMeters !== undefined ? { distanceMeters } : {}),
       ...(menuAvailability ? { menuAvailability: [menuAvailability] } : {}),
       ...(availabilityNotes.length ? { availabilityNotes } : {}),
@@ -248,6 +289,7 @@ export function groupOffers(
     }
     // Оставляем пометку о тестовой сумме, если она есть хотя бы у одного адреса.
     if (menuFamily && restrictions === testComboPriceNote) card.restrictions = sharedRestrictions;
+    if (miniChicken && composition === miniChickenChoice) card.composition = offer.composition;
     compositions.add(comparableComposition);
     if (compositions.size > 1) card.menuVariantCount = compositions.size;
 
@@ -256,6 +298,7 @@ export function groupOffers(
       addresses.set(addressKey, address);
       card.addresses.push(address);
     } else {
+      if (address.composition) existingAddress.composition = address.composition;
       if (
         distanceMeters !== undefined &&
         distanceMeters < (existingAddress.distanceMeters ?? Infinity)

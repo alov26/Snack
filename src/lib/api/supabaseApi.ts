@@ -2,6 +2,7 @@ import {
   buildCatalogCards,
   getDodoProductSlug,
   getMenuOfferFamily,
+  getRosticsCouponSources,
   groupOffers,
   readComboPortion,
   readOfferAddress,
@@ -199,10 +200,13 @@ function priceSource(offer: Offer): { operator: "eq" | "like"; value: string } {
 }
 
 function priceSourceFilter(offer: Offer): string {
+  const couponSources = getRosticsCouponSources(offer);
   const { operator, value } = priceSource(offer);
   const criteria = [
     `brand_id.eq.${JSON.stringify(offer.brand.id)}`,
-    `source_url.${operator}.${JSON.stringify(value)}`,
+    couponSources
+      ? `source_url.in.(${couponSources.map((url) => JSON.stringify(url)).join(",")})`
+      : `source_url.${operator}.${JSON.stringify(value)}`,
   ];
   // These sources are chain menus. A number in the product title narrows the candidates
   // without excluding any title that can match the grouping key.
@@ -489,6 +493,7 @@ export const supabaseApi: Api & Required<Pick<Api, "listCatalogPage">> = {
     }
 
     const range = metro ? undefined : priceRange;
+    const couponSources = getRosticsCouponSources(offer);
     const { operator, value } = priceSource(offer);
     const related = await readPages<OfferRow>((from, to) => {
       const query = client
@@ -501,7 +506,9 @@ export const supabaseApi: Api & Required<Pick<Api, "listCatalogPage">> = {
 
       if (range) query.lte("price", range.budget);
       else query.eq("price", offer.price);
-      if (range || operator === "eq" || getDodoProductSlug(offer)) {
+      if (couponSources) {
+        query.in("source_url", couponSources);
+      } else if (range || operator === "eq" || getDodoProductSlug(offer)) {
         query.filter("source_url", operator, value);
       }
 

@@ -78,6 +78,83 @@ describe("groupOffers", () => {
     ]);
   });
 
+  it("groups verified ROSTIC’S coupon sources while retaining store prices and links", () => {
+    const coupon: Offer = {
+      ...first,
+      brand: { ...first.brand, id: "brand-rostics" },
+      title: "Ростмастер и картошка",
+      composition: ["Ростмастер", "Картофель Фри средний"],
+      conditions:
+        "Выберите купон 6536 в приложении или в киоске ROSTIC’S по адресу Москва, улица Первая, 1.",
+      source_url: "https://rostics.ru/product/133480",
+    };
+    const alternate = {
+      ...coupon,
+      id: "alternate",
+      price: 145,
+      conditions: coupon.conditions.replace("Первая, 1", "Вторая, 2"),
+      source_url: "https://rostics.ru/product/1269321",
+    };
+    const differentCoupon = {
+      ...alternate,
+      id: "different",
+      conditions: alternate.conditions.replace("6536", "6537"),
+    };
+    const cards = groupOffers([coupon, alternate, differentCoupon], undefined, true);
+
+    expect(cards).toHaveLength(2);
+    expect(cards[0]).toMatchObject({
+      relatedOfferIds: ["first", "alternate"],
+      priceRange: { min: 133, max: 145 },
+      addresses: [
+        { price: 133, sourceUrl: coupon.source_url },
+        { price: 145, sourceUrl: alternate.source_url },
+      ],
+    });
+    expect(groupOffers([coupon, alternate])).toHaveLength(2);
+    expect(groupOffers([coupon, { ...alternate, price: coupon.price }])).toHaveLength(1);
+  });
+
+  it("groups the ROSTIC’S mini chicken combo and preserves its restaurant-specific sides", () => {
+    const choices: Offer = {
+      ...first,
+      brand: { ...first.brand, id: "brand-rostics" },
+      title: "Мини чикен комбо",
+      source_url: "https://rostics.ru/product/1729447",
+      price: 139,
+      composition: ["Чикен мини-бургер", "Малый картофель на выбор", "Напиток на выбор 0,3"],
+    };
+    const fixed: Offer = {
+      ...choices,
+      id: "fixed",
+      conditions:
+        "Комбо из меню. Выберите ресторан ROSTIC’S по адресу 119607, Москва, Мичуринский проспект, вл. 27, 1 этаж в приложении.",
+      composition: ["Чикен мини-бургер", "Картофель фри малый", "Напиток 0,3"],
+    };
+    const other = { ...fixed, id: "other", source_url: "https://rostics.ru/product/123" };
+    const higher = { ...choices, id: "higher", price: 149, conditions: second.conditions };
+
+    const cards = groupOffers([fixed, choices, other, higher], undefined, true);
+    expect(cards).toHaveLength(2);
+    expect(cards[0]).toMatchObject({
+      composition: choices.composition,
+      priceRange: { min: 139, max: 149 },
+      relatedOfferIds: ["fixed", "first", "higher"],
+      addresses: [
+        {
+          address: "Москва, Мичуринский проспект, вл. 27, 1 этаж",
+          price: 139,
+          composition: fixed.composition,
+        },
+        { address: "Москва, улица Первая, 1", price: 139 },
+        { address: "Москва, улица Вторая, 2", price: 149 },
+      ],
+    });
+    expect(cards[0]?.menuVariantCount).toBeUndefined();
+    expect(cards[1]?.id).toBe(other.id);
+    expect(groupOffers([fixed, choices, higher]).map(({ price }) => price)).toEqual([139, 149]);
+  });
+
   it("shows one Dodo product price range with all addresses in the city catalog", () => {
     const product = {
       ...first,

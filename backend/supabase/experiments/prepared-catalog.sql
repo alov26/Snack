@@ -2,11 +2,44 @@
 -- Refresh the projection after updating offers.
 begin;
 
-create schema snack_catalog_preview;
+create schema if not exists snack_catalog_preview;
 revoke all on schema snack_catalog_preview from public;
 grant usage on schema snack_catalog_preview to anon, authenticated;
 
-create materialized view snack_catalog_preview.offer_links as
+-- Source aliases for the same verified ROSTIC’S coupon at different restaurants.
+-- Disable them by clearing this table and refreshing offer_links.
+create table if not exists snack_catalog_preview.rostics_coupon_products (
+  product_url text primary key,
+  code text not null,
+  canonical_url text not null
+);
+alter table snack_catalog_preview.rostics_coupon_products enable row level security;
+revoke all on snack_catalog_preview.rostics_coupon_products from public, anon, authenticated;
+
+insert into snack_catalog_preview.rostics_coupon_products (product_url, code, canonical_url)
+select 'https://rostics.ru/product/' || product, code, 'https://rostics.ru/product/' || main
+from (values
+  ('5567','130722','1272025'),
+  ('6536','133480','1269321'),
+  ('7136','234332','1269359'),
+  ('8594','1095963','1096115')
+) as coupons(code, main, alternate)
+cross join lateral unnest(array[main, alternate]) as products(product)
+on conflict (product_url) do update
+set code = excluded.code, canonical_url = excluded.canonical_url;
+
+-- Keep the original projection while switching the RPC to the refreshed version.
+do $$
+begin
+  if to_regclass('snack_catalog_preview.offer_links') is not null
+    and to_regclass('snack_catalog_preview.offer_links_dedup_id_idx') is null then
+    alter materialized view snack_catalog_preview.offer_links rename to offer_links_before_dedup;
+    revoke all on snack_catalog_preview.offer_links_before_dedup from anon, authenticated;
+  end if;
+end;
+$$;
+
+create materialized view if not exists snack_catalog_preview.offer_links as
 with raw as materialized (
   select o.*, coalesce(o.restrictions,'') as notes,
     case when o.brand_id='brand-vkusno-i-tochka' and o.composition[1]<>''
@@ -83,26 +116,35 @@ keyed as materialized (
         case when c.quantity is not null then c.price end,
         case when c.plain_croissant then to_jsonb(array['круассан','напиток кафе на выбор'])
           when c.family is not null then to_jsonb(c.main_item)
+          when c.brand_id='brand-rostics' and c.source_url='https://rostics.ru/product/1729447'
+            and c.title_key='мини чикен комбо' and c.composition_key in (array['малый картофель на выбор','напиток на выбор 0,3','чикен мини-бургер'],array['картофель фри малый','напиток 0,3','чикен мини-бургер'])
+            then to_jsonb(array['малый картофель на выбор','напиток на выбор 0,3','чикен мини-бургер'])
           else to_jsonb(c.composition_key) end,
-        c.channel_key,c.category_key,c.valid_from,c.valid_to,c.offer_conditions,c.offer_restrictions,coalesce(c.dodo,c.family,c.source_url))
+        c.channel_key,c.category_key,c.valid_from,c.valid_to,c.offer_conditions,c.offer_restrictions,coalesce(c.dodo,c.family,r.canonical_url,c.source_url))
     end::text as offer_key,
     case when c.quantity is not null
       then jsonb_build_array(c.slug,c.city,c.channel_key,c.category_key,c.valid_from,c.valid_to,c.offer_conditions,c.offer_restrictions)::text
     end as combo_key
   from portion_candidates c
+  left join snack_catalog_preview.rostics_coupon_products r on c.brand_id='brand-rostics'
+    and r.product_url=c.source_url
+    and r.code=substring(c.conditions_key from '^выберите купон ([0-9]+) ')
 )
 select id, brand_id, price, old_price, valid_from, valid_to, categories, address, quantity, slug,
   md5(offer_key) as offer_key, md5(coalesce(combo_key, offer_key)) as card_key,
+  case when brand_id = 'brand-rostics' and source_url = 'https://rostics.ru/product/1729447'
+     and composition_key = array['малый картофель на выбор','напиток на выбор 0,3','чикен мини-бургер']
+    then id end as mini_chicken_choice_id,
   replace(lower(title || ' ' || array_to_string(composition, ' ')), 'ё', 'е') as searchable
 from keyed
 with no data;
 
-create unique index offer_links_id_idx on snack_catalog_preview.offer_links (id);
-create index offer_links_price_idx on snack_catalog_preview.offer_links (price);
-create index offer_links_brand_price_idx on snack_catalog_preview.offer_links (brand_id, price);
+create unique index if not exists offer_links_dedup_id_idx on snack_catalog_preview.offer_links (id);
+create index if not exists offer_links_dedup_price_idx on snack_catalog_preview.offer_links (price);
+create index if not exists offer_links_dedup_brand_price_idx on snack_catalog_preview.offer_links (brand_id, price);
 grant select on snack_catalog_preview.offer_links to anon, authenticated;
 
-create function public.snack_prepared_catalog_page(
+create or replace function public.snack_prepared_catalog_page(
   p_budget integer,
   p_date date,
   p_desc boolean,
@@ -125,7 +167,7 @@ as $$
   with within_budget as materialized (
     select id, brand_id, price, old_price, categories, address, quantity, slug,
       offer_key, card_key,
-      valid_to, searchable
+      valid_to, mini_chicken_choice_id, searchable
     from snack_catalog_preview.offer_links
     where price <= p_budget
       and (valid_from is null or valid_from <= p_date)
@@ -169,6 +211,7 @@ as $$
       min(price) as min_price, max(price) as max_price,
       case when count(old_price) = count(*) and min(old_price) = max(old_price)
              and min(price) = max(price) then min(old_price) end as old_price,
+      min(mini_chicken_choice_id) as mini_chicken_choice_id,
       count(distinct address) as address_count,
       array_agg(id) as member_ids
     from page_rows
@@ -181,6 +224,7 @@ as $$
         'title', case when b.id = 'brand-dodo-pizza' and a.min_price <> a.max_price
           then btrim(regexp_replace(o.title, '\s*·\s*от\s*[0-9\s]+₽\s*$', '', 'i'))
           else o.title end,
+        'composition', coalesce(choice.composition, o.composition),
         'old_price', a.old_price,
         'addressCount', a.address_count,
         'relatedOfferIds', a.member_ids
@@ -190,6 +234,7 @@ as $$
     from options a
     join public.offers o on o.id = a.id and not o.is_demo
     join public.brands b on b.id = o.brand_id
+    left join public.offers choice on choice.id = a.mini_chicken_choice_id
   ),
   portions as (
     select card_key, quantity, slug, count(*) as option_count,

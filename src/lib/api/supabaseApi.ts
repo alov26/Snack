@@ -8,7 +8,12 @@ import {
   readOfferAddress,
   resolveOfferEmoji,
 } from "../catalog";
-import { ENDING_SOON_DAYS, MAX_BUDGET, USE_PREPARED_CATALOG } from "../config";
+import {
+  ENDING_SOON_DAYS,
+  MAX_BUDGET,
+  USE_PREPARED_CATALOG,
+  USE_TEAM_CATALOG_PREVIEW,
+} from "../config";
 import { filterOffers } from "../filters";
 import { todayIso } from "../format";
 import { findMetroStation, getStationOfferDistances } from "../metro";
@@ -38,6 +43,7 @@ const CHEAPEST_PAGE_SIZE = 100;
 const FIRST_PAGE_START_PRICE = 275;
 const NEXT_PAGE_START_PRICE_STEP = 100;
 const HIDDEN_SAUCE_SOURCE = "https://dodopizza.ru/*/product/2-sousa";
+const CATALOG_OFFERS = USE_TEAM_CATALOG_PREVIEW ? "snack_catalog_preview_offers" : "offers";
 // Leave room for the SELECT, price, dates and other filters in the GET URL.
 const CATALOG_FILTER_QUERY_BYTES = 5_500;
 const SESSION_ID_KEY = "perekus.supabase.session_id";
@@ -138,7 +144,7 @@ function activeCatalogQuery(
   columns = OFFER_COLUMNS,
 ) {
   return getSupabaseClient()
-    .from("offers")
+    .from(CATALOG_OFFERS)
     .select(columns, count ? { count } : undefined)
     .eq("is_demo", false)
     .not("source_url", "like", HIDDEN_SAUCE_SOURCE)
@@ -477,7 +483,7 @@ export const supabaseApi: Api & Required<Pick<Api, "listCatalogPage">> = {
   async getOffer(id, metro, metroWide, menuPeriod, priceRange) {
     const client = getSupabaseClient();
     const { data, error, status } = await client
-      .from("offers")
+      .from(CATALOG_OFFERS)
       .select(OFFER_COLUMNS)
       .eq("id", id)
       .eq("is_demo", false)
@@ -497,7 +503,7 @@ export const supabaseApi: Api & Required<Pick<Api, "listCatalogPage">> = {
     const { operator, value } = priceSource(offer);
     const related = await readPages<OfferRow>((from, to) => {
       const query = client
-        .from("offers")
+        .from(CATALOG_OFFERS)
         .select(OFFER_COLUMNS)
         .eq("brand_id", offer.brand.id)
         .eq("is_demo", false)

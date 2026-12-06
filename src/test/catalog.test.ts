@@ -210,6 +210,49 @@ describe("groupOffers", () => {
     ).toHaveLength(2);
   });
 
+  it("groups seven-wing combos with the same price and both imported price notes", () => {
+    const testPriceNote =
+      "Тестовая сумма для указанного варианта; при изменении комплектации стоимость может отличаться.";
+    const hours = "Публикуется для меню основного меню (10:00—00:00).";
+    const regular: Offer = {
+      ...first,
+      brand: { ...first.brand, id: "brand-vkusno-i-tochka" },
+      title: "Куриные крылышки (7 шт.) Комбо · стандартный",
+      price: 580,
+      composition: ["Куриные крылышки (7 шт.)", "Картофель на выбор", "Напиток на выбор"],
+      conditions:
+        "Комбо из меню предприятия «Вкусно — и точка» по адресу Москва, Манежная пл., д. 1.",
+      restrictions:
+        "Цена относится к указанному варианту. Стоимость может меняться при изменении комплектации.",
+      emoji: "🍗🍟",
+      source_url: "https://vkusnoitochka.ru/menu/kombo-obed_2/kurinye-krylyshki-7-sht-kombo_1",
+    };
+    const testPrice = {
+      ...regular,
+      id: "wings-gazetny",
+      conditions:
+        "Комбо из меню предприятия «Вкусно — и точка» по адресу Москва, Газетный переулок, дом 17.",
+      restrictions: `${testPriceNote} ${hours}`,
+      emoji: "🍗",
+    };
+
+    const result = groupOffers([regular, testPrice]);
+    expect(result).toHaveLength(1);
+    expect(result[0]).toMatchObject({
+      price: 580,
+      restrictions: testPriceNote,
+      relatedOfferIds: [regular.id, testPrice.id],
+      addresses: [
+        { address: "Москва, Манежная пл., д. 1" },
+        { address: "Москва, Газетный переулок, дом 17", menuAvailability: [hours] },
+      ],
+    });
+    expect(groupOffers([regular, { ...testPrice, price: 589 }])).toHaveLength(2);
+    expect(
+      groupOffers([regular, { ...testPrice, restrictions: "Только в приложении." }]),
+    ).toHaveLength(2);
+  });
+
   function portionOffer(
     item: "Стрипсы" | "Наггетсы",
     quantity: number,

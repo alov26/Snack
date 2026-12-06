@@ -73,7 +73,6 @@ export const copy = {
     title: "Фильтры",
     toggle: (count: number) => (count > 0 ? `Фильтры (${count})` : "Фильтры"),
     searchLabel: "Найти блюдо",
-    searchPlaceholder: "Найти блюдо, например чизбургер",
     searchClear: "Очистить поиск",
     categoriesLabel: "Тип еды",
     categories: {
@@ -120,6 +119,8 @@ export const copy = {
     noExpiry: "бессрочно",
     oldPrice: "Старая цена",
     price: "Цена",
+    priceAria: (price: number, title: string) =>
+      `Цена ${formatPrice(price)}. Подробнее о предложении «${title}»`,
     addressCount: (count: number) => `${count} ${plural(count, ["адрес", "адреса", "адресов"])}`,
     comboTitle: { stripsy: "Стрипсы Комбо", naggetsy: "Наггетсы Комбо" },
     comboComposition: {

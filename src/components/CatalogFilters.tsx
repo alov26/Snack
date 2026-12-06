@@ -95,9 +95,12 @@ export function CatalogFilters({
               autoComplete="off"
               maxLength={MAX_QUERY_LENGTH}
               value={query}
-              placeholder={copy.filters.searchPlaceholder}
+              placeholder={copy.filters.searchLabel}
               onChange={(event) => onQueryChange(event.target.value)}
-              className="h-11 w-full rounded-full border-[2.5px] border-ink bg-card pr-11 pl-11 text-sm text-ink placeholder:text-muted-foreground"
+              className={cn(
+                "h-11 w-full rounded-full border-[2.5px] border-ink bg-card pl-11 text-sm text-ink placeholder:text-muted-foreground",
+                query.length > 0 ? "pr-11" : "pr-3",
+              )}
             />
             {query.length > 0 ? (
               <button

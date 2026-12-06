@@ -9,7 +9,7 @@ import { FavoriteButton } from "@/components/FavoriteButton";
 import { PriceSticker } from "@/components/PriceSticker";
 import { buttonVariants } from "@/components/ui/button";
 import type { Offer } from "@/lib/api";
-import type { CatalogCard } from "@/lib/catalog";
+import type { CatalogCard, ComboPortion } from "@/lib/catalog";
 import { copy } from "@/lib/copy";
 import { formatDate, formatDistance, isExpired } from "@/lib/format";
 import { iconProps } from "@/lib/icons";
@@ -41,6 +41,11 @@ export function OfferCard({
 }: OfferCardProps) {
   const { simulate, sid } = useSearch({ strict: false });
   const offerSearch = { ...back, from, simulate, sid };
+  const largestPortion = combo?.portions.reduce<ComboPortion | undefined>(
+    (largest, portion) => (!largest || portion.quantity > largest.quantity ? portion : largest),
+    undefined,
+  );
+  const titleOffer = largestPortion?.offers[0] ?? offer;
   const expired = isExpired(offer.valid_to);
   // Справа сверху стоит наклейка: текст рядом с ней получает отступ.
   const hasSticker = Boolean(offer.emoji);
@@ -75,25 +80,18 @@ export function OfferCard({
 
       <OfferBadges offer={offer} hideDemo={hideDemoBadge} className={hasSticker ? "pr-14" : ""} />
 
-      <h2
-        className={cn(
-          "font-display text-lg leading-snug font-bold break-words",
-          hasSticker && "pr-12",
-        )}
-      >
-        {combo ? (
-          copy.card.comboTitle[combo.family]
-        ) : (
-          // Ссылка растянута на всю карточку; кнопки ниже лежат поверх неё.
-          <Link
-            to="/offer/$id"
-            params={{ id: offer.id }}
-            search={offerSearch}
-            className="underline-offset-4 after:absolute after:inset-0 after:z-[1] after:rounded-[18px] after:content-[''] hover:underline"
-          >
-            {offer.title}
-          </Link>
-        )}
+      <h2 className="font-display text-lg leading-snug font-bold break-words">
+        <Link
+          to="/offer/$id"
+          params={{ id: titleOffer.id }}
+          search={offerSearch}
+          className={cn(
+            "block rounded-sm underline-offset-4 hover:underline",
+            hasSticker && "pr-12",
+          )}
+        >
+          {combo ? copy.card.comboTitle[combo.family] : offer.title}
+        </Link>
       </h2>
       <p className="line-clamp-2 text-muted-foreground">
         {combo ? copy.card.comboComposition[combo.family] : offer.composition.join(", ")}
@@ -119,7 +117,11 @@ export function OfferCard({
         {combo ? (
           <ComboPortions portions={combo.portions} search={offerSearch} />
         ) : (
-          <PriceSticker offer={offer} tilt={index % 2 === 0 ? "left" : "right"} />
+          <PriceSticker
+            offer={offer}
+            tilt={index % 2 === 0 ? "left" : "right"}
+            search={offerSearch}
+          />
         )}
         <p className="inline-flex items-center gap-1.5 text-sm font-semibold">
           <Clock {...iconProps} className="size-4 shrink-0" />
@@ -128,7 +130,7 @@ export function OfferCard({
       </div>
 
       {combo ? null : (
-        <div className="relative z-10 flex flex-wrap gap-2 pt-1">
+        <div className="flex flex-wrap gap-2 pt-1">
           <FavoriteButton
             offer={offer}
             searchId={sid}

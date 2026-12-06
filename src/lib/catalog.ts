@@ -43,6 +43,17 @@ const couponAvailabilityNotes = new Set([
   "даты действия не опубликованы. доступность и цену проверьте при заказе.",
 ]);
 
+const testComboPriceNote = normalize(
+  "Тестовая сумма для указанного варианта; при изменении комплектации стоимость может отличаться.",
+);
+const regularComboPriceNote = normalize(
+  "Цена относится к указанному варианту. Стоимость может меняться при изменении комплектации.",
+);
+
+function comparableComboRestrictions(restrictions: string) {
+  return restrictions === testComboPriceNote ? regularComboPriceNote : restrictions;
+}
+
 export function getMenuOfferFamily(offer: Offer): string | undefined {
   if (offer.brand.id !== VKUSNO_BRAND_ID || !offer.composition[0]) return undefined;
 
@@ -94,9 +105,11 @@ export function groupOffers(
       offer.valid_from,
       offer.valid_to,
       coupon ? conditions.replace(/ для ресторана\.$/u, ".") : conditions,
-      coupon && couponAvailabilityNotes.has(restrictions)
-        ? "даты действия не опубликованы"
-        : restrictions,
+      menuFamily
+        ? comparableComboRestrictions(restrictions)
+        : coupon && couponAvailabilityNotes.has(restrictions)
+          ? "даты действия не опубликованы"
+          : restrictions,
       menuFamily ?? offer.source_url,
     ]);
     const variant = menuFamily
@@ -132,6 +145,8 @@ export function groupOffers(
     const { card, compositions } = group;
     if (card.relatedOfferIds.includes(offer.id)) continue;
     card.relatedOfferIds.push(offer.id);
+    // Оставляем пометку о тестовой сумме, если она есть хотя бы у одного адреса.
+    if (menuFamily && restrictions === testComboPriceNote) card.restrictions = sharedRestrictions;
     compositions.add(composition);
     if (compositions.size > 1) card.menuVariantCount = compositions.size;
 
@@ -246,7 +261,7 @@ export function buildCatalogCards(
       offer.valid_from,
       offer.valid_to,
       normalize(offer.conditions),
-      normalize(offer.restrictions ?? ""),
+      comparableComboRestrictions(normalize(offer.restrictions ?? "")),
     ]);
     let group = combos.get(key);
     if (!group) {

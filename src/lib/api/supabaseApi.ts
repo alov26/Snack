@@ -1,5 +1,6 @@
 import {
   getCatalogBudgetStats,
+  getDodoProductSlug,
   getMenuOfferFamily,
   groupOffers,
   readOfferAddress,
@@ -267,6 +268,7 @@ export const supabaseApi: Api = {
     }
 
     const menuFamily = getMenuOfferFamily(offer);
+    const dodoProduct = getDodoProductSlug(offer);
     const related = await readPages<OfferRow>((from, to) => {
       const query = client
         .from("offers")
@@ -276,10 +278,10 @@ export const supabaseApi: Api = {
         .eq("is_demo", false)
         .neq("id", id);
 
-      return (menuFamily ? query : query.eq("source_url", offer.source_url))
-        .order("id")
-        .range(from, to)
-        .overrideTypes<OfferRow[], { merge: false }>();
+      if (dodoProduct) query.like("source_url", `https://dodopizza.ru/%/product/${dodoProduct}`);
+      else if (!menuFamily) query.eq("source_url", offer.source_url);
+
+      return query.order("id").range(from, to).overrideTypes<OfferRow[], { merge: false }>();
     });
     const candidates = [offer, ...related.map(toOffer)];
     const [card = offer] = groupOffers(candidates);

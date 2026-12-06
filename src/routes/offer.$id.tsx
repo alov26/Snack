@@ -207,6 +207,7 @@ function OfferDetails({ offer, searchId }: { offer: Offer; searchId?: string | u
                 ({
                   address,
                   oldPrice,
+                  sourceUrl,
                   distanceMeters,
                   menuAvailability,
                   availabilityNotes,
@@ -226,6 +227,17 @@ function OfferDetails({ offer, searchId }: { offer: Offer; searchId?: string | u
                         </span>
                       ) : null}
                     </div>
+                    {sourceUrl && !expired ? (
+                      <a
+                        href={sourceUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        onClick={trackLink}
+                        className="text-sm underline underline-offset-2"
+                      >
+                        {copy.offer.restaurantMenu}
+                      </a>
+                    ) : null}
                     {availabilityNotes?.map((note) => (
                       <p key={note} className="text-sm text-muted-foreground">
                         {note}

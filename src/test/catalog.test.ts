@@ -78,6 +78,45 @@ describe("groupOffers", () => {
     ]);
   });
 
+  it("combines Dodo delivery menus at the same starting price and keeps every restaurant link", () => {
+    const firstMenu: Offer = {
+      ...first,
+      brand: { ...first.brand, id: "brand-dodo-pizza" },
+      title: "Пицца и напиток · от 369 ₽",
+      price: 369,
+      composition: ["Пепперони фреш", "Клубничный мохито"],
+      channels: ["delivery"],
+      conditions: "Доставка через сайт «Додо Пиццы». Адрес меню: Москва, проспект Первый, 15с2.",
+      source_url: "https://dodopizza.ru/moscow/first_1/product/mini-picca-i-napitok",
+    };
+    const secondMenu = {
+      ...firstMenu,
+      id: second.id,
+      conditions: "Доставка через сайт «Додо Пиццы». Адрес меню: Москва, улица Вторая, 2.",
+      source_url: "https://dodopizza.ru/kommunarka/second/product/mini-picca-i-napitok",
+    };
+    expect(groupOffers([firstMenu, secondMenu])).toMatchObject([
+      {
+        price: 369,
+        conditions: "Доставка через сайт «Додо Пиццы».",
+        addresses: [
+          { address: "Москва, проспект Первый, 15с2", sourceUrl: firstMenu.source_url },
+          { address: "Москва, улица Вторая, 2", sourceUrl: secondMenu.source_url },
+        ],
+      },
+    ]);
+    expect(groupOffers([firstMenu, { ...secondMenu, price: 395 }])).toHaveLength(2);
+    expect(
+      groupOffers([
+        firstMenu,
+        {
+          ...secondMenu,
+          source_url: secondMenu.source_url.replace(/mini-picca-i-napitok$/u, "other-combo"),
+        },
+      ]),
+    ).toHaveLength(2);
+  });
+
   it("shows the distance per address and lists the nearest address first", () => {
     const duplicate = { ...first, id: "duplicate" };
     const distances = new Map([
@@ -91,6 +130,20 @@ describe("groupOffers", () => {
       { address: "Москва, улица Первая, 1", distanceMeters: 1200 },
     ]);
     expect(groupOffers([first, second])[0]?.addresses?.[0]?.distanceMeters).toBeUndefined();
+  });
+
+  it.each(["Купон", "Комбо"])("groups Burger King rows using the address in %s", (kind) => {
+    const conditions = `${kind} из адресного меню. Получение в ресторане «Бургер Кинг»`;
+    const common = { ...first, brand: { ...first.brand, id: "brand-burger-king" } };
+    const addresses = ["Москва, бул Зубовский 17 стр 1", "Ленинский район МКАД 23 км вл 3"];
+    const rows = addresses.map((address, index) => ({
+      ...common,
+      id: String(index),
+      conditions: `${conditions} по адресу ${address}.`,
+    }));
+    expect(groupOffers(rows)).toMatchObject([
+      { conditions: `${conditions}.`, addresses: addresses.map((address) => ({ address })) },
+    ]);
   });
 
   it.each([

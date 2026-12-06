@@ -125,6 +125,15 @@ describe("parseCatalogSearch", () => {
       soon: undefined,
     });
   });
+  it("keeps the internal category out of public search filters", () => {
+    expect(parseCatalogSearch({ cat: "other" }).cat).toBeUndefined();
+    expect(parseCatalogSearch({ cat: "other,combo" }).cat).toBe("combo");
+    const [sample] = getMockOffers();
+    if (!sample) throw new Error("Missing mock offer");
+    const general = { ...sample, categories: ["other" as const] };
+    expect(filterOffers([general], none)).toEqual([general]);
+    expect(filterOffers([general], { ...none, categories: ["combo"] })).toEqual([]);
+  });
   it("can still show other chains when an old link selects and hides the same chain", () => {
     const { brand, hide } = parseCatalogSearch({ brand: "a", hide: "a" });
     expect(brand).toBeUndefined();

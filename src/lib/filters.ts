@@ -2,7 +2,7 @@ import type { Brand, Category, Offer } from "./api";
 import { ENDING_SOON_DAYS } from "./config";
 import { daysLeft } from "./format";
 
-export const CATEGORIES: readonly Category[] = [
+export const CATEGORIES: readonly Exclude<Category, "other">[] = [
   "burgers",
   "rolls",
   "pizza",

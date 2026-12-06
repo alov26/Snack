@@ -2,7 +2,7 @@ import type { VkusnoMenuPeriod } from "../vkusnoMenu";
 
 export type Channel = "in_restaurant" | "app" | "delivery" | "takeaway";
 
-export type Category = "burgers" | "rolls" | "pizza" | "chicken" | "drinks" | "combo";
+export type Category = "burgers" | "rolls" | "pizza" | "chicken" | "drinks" | "combo" | "other";
 
 export interface Brand {
   id: string;
@@ -15,6 +15,7 @@ export interface Brand {
 export interface OfferAddress {
   address: string;
   oldPrice: number | null;
+  sourceUrl?: string;
   distanceMeters?: number;
   menuAvailability?: string[];
   availabilityNotes?: string[];

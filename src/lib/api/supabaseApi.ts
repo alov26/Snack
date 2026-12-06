@@ -7,7 +7,7 @@ import {
   readOfferAddress,
   resolveOfferEmoji,
 } from "../catalog";
-import { DEFAULT_DATA_MODE, MAX_BUDGET } from "../config";
+import { MAX_BUDGET } from "../config";
 import { filterOffers } from "../filters";
 import { todayIso } from "../format";
 import { findMetroStation, getStationOfferDistances } from "../metro";
@@ -42,7 +42,6 @@ const NEXT_PAGE_START_PRICE_STEP = 25;
 const METRO_IDS_QUERY_BYTES = 5_500;
 const SESSION_ID_KEY = "perekus.supabase.session_id";
 const SESSION_DATA_MODE_KEY = "perekus.supabase.session_data_mode";
-const DATA_MODE_TIMEOUT_MS = 4_000;
 let eventWriteQueue: Promise<void> = Promise.resolve();
 
 type BrandRow = Omit<Brand, "color"> & { color: string | null };
@@ -126,6 +125,7 @@ function activeCatalogQuery(
   return getSupabaseClient()
     .from("offers")
     .select(columns, count ? { count } : undefined)
+    .eq("is_demo", false)
     .lte("price", maxPrice)
     .or(`valid_from.is.null,valid_from.lte.${today}`)
     .or(`valid_to.is.null,valid_to.gte.${today}`)
@@ -175,33 +175,12 @@ function getSessionId(): string {
   return created;
 }
 
-async function getSessionDataMode(legacySession: boolean): Promise<CatalogDataMode> {
+function getSessionDataMode(): CatalogDataMode {
+  // Keep existing sessions connected to the events recorded before demo offers were hidden.
   const stored = window.sessionStorage.getItem(SESSION_DATA_MODE_KEY);
   if (stored === "real" || stored === "demo" || stored === "mixed") return stored;
-
-  let mode = DEFAULT_DATA_MODE;
-  if (!legacySession) {
-    const request = new AbortController();
-    const timer = setTimeout(() => request.abort(), DATA_MODE_TIMEOUT_MS);
-    const today = todayIso();
-    const findOffer = (demo: boolean) =>
-      activeCatalogQuery(MAX_BUDGET, "price_asc", today, undefined, "id")
-        .eq("is_demo", demo)
-        .limit(1)
-        .abortSignal(request.signal);
-    try {
-      const [demo, real] = await Promise.all([findOffer(true), findOffer(false)]);
-      if (demo.data?.length && real.data?.length) mode = "mixed";
-      else if (demo.data?.length && !real.error) mode = "demo";
-      else if (real.data?.length && !demo.error) mode = "real";
-    } finally {
-      clearTimeout(timer);
-    }
-  }
-
-  // The dashboard joins all steps in a session on this value.
-  window.sessionStorage.setItem(SESSION_DATA_MODE_KEY, mode);
-  return mode;
+  window.sessionStorage.setItem(SESSION_DATA_MODE_KEY, "real");
+  return "real";
 }
 
 async function getMetroCatalog() {
@@ -322,6 +301,7 @@ export const supabaseApi: Api & Required<Pick<Api, "listCatalogPage">> = {
       const query = getSupabaseClient()
         .from("brands")
         .select(`${BRAND_COLUMNS}, offers!inner()`)
+        .eq("offers.is_demo", false)
         .lte("offers.price", maxPrice)
         .or(`valid_from.is.null,valid_from.lte.${today}`, { referencedTable: "offers" })
         .or(`valid_to.is.null,valid_to.gte.${today}`, { referencedTable: "offers" })
@@ -376,6 +356,7 @@ export const supabaseApi: Api & Required<Pick<Api, "listCatalogPage">> = {
       .from("offers")
       .select(OFFER_COLUMNS)
       .eq("id", id)
+      .eq("is_demo", false)
       .maybeSingle()
       .overrideTypes<OfferRow, { merge: false }>();
     if (error) throw supabaseError(error, status);
@@ -431,6 +412,7 @@ export const supabaseApi: Api & Required<Pick<Api, "listCatalogPage">> = {
         .from("favorites")
         .select(`saved_at, offer:offers!inner(${OFFER_COLUMNS})`)
         .eq("user_id", userId)
+        .eq("offer.is_demo", false)
         .order("saved_at", { ascending: false })
         .order("offer_id")
         .range(from, to)
@@ -471,16 +453,9 @@ export const supabaseApi: Api & Required<Pick<Api, "listCatalogPage">> = {
         const resolved = await payload;
         if (resolved === null) return;
         const client = getSupabaseClient();
-        // Existing tabs may have sent catalog_opened under the build's configured mode.
-        const legacySession =
-          name !== "catalog_opened" &&
-          Boolean(window.sessionStorage.getItem(SESSION_ID_KEY)) &&
-          window.sessionStorage.getItem("perekus.catalog_opened") === "true";
+        const userId = await getSupabaseUserId();
         const sessionId = getSessionId();
-        const [userId, dataMode] = await Promise.all([
-          getSupabaseUserId(),
-          getSessionDataMode(legacySession),
-        ]);
+        const dataMode = getSessionDataMode();
         await client.from("events").insert({
           user_id: userId,
           session_id: sessionId,

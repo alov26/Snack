@@ -1,3 +1,4 @@
+import { USE_MOCK_CATALOG } from "../config";
 import { mockApi } from "./mockApi";
 import { supabaseApi } from "./supabaseApi";
 import type { Api } from "./types";
@@ -8,10 +9,8 @@ import { analyticsApi } from "./analyticsApi";
  * VITE_API_MODE можно явно задать как "supabase" или "mock".
  * По умолчанию локальная разработка использует mock, production — Supabase.
  */
-const apiMode = import.meta.env.VITE_API_MODE;
-const useMockApi = import.meta.env.DEV && apiMode !== "supabase";
 export const api: Api & typeof analyticsApi = {
-  ...(useMockApi ? mockApi : supabaseApi),
+  ...(USE_MOCK_CATALOG ? mockApi : supabaseApi),
   ...analyticsApi,
 };
 

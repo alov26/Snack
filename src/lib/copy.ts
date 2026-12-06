@@ -141,7 +141,11 @@ export const copy = {
     daysLeft: (days: number) => (days === 0 ? "Последний день" : `Осталось ${days} дн.`),
     where: "Где действует",
     addresses: "Адреса ресторанов",
+    showAddresses: (count: number) =>
+      `Показать ${count} ${plural(count, ["адрес", "адреса", "адресов"])}`,
+    hideAddresses: "Скрыть адреса",
     composition: "Состав",
+    compositionByAddress: "Состав может отличаться в зависимости от ресторана.",
     variantSource: "Этот вариант на сайте сети",
     restaurantMenu: "Меню этого ресторана",
     conditions: "Условия",

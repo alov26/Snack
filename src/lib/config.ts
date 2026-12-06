@@ -11,9 +11,8 @@ export function isCityKnown(label: string): boolean {
 
 export type AnalyticsDataMode = "demo" | "real" | "mixed";
 
-/** По умолчанию каталог учебный; переключение на реальные предложения задаётся явно. */
-export const DEFAULT_DATA_MODE: AnalyticsDataMode =
-  import.meta.env.VITE_CATALOG_MODE === "real" ? "real" : "demo";
+export const USE_MOCK_CATALOG = import.meta.env.DEV && import.meta.env.VITE_API_MODE !== "supabase";
+const DEFAULT_DATA_MODE = USE_MOCK_CATALOG ? "demo" : "real";
 
 export function getOffersDataMode(offers: readonly Pick<Offer, "is_demo">[]): AnalyticsDataMode {
   if (offers.length === 0) return DEFAULT_DATA_MODE;

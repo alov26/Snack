@@ -106,6 +106,7 @@ it("filters price, selected and hidden brands, and metro IDs on every catalog re
     const requestedIds = requests.flatMap((request) => {
       expect(request.href.length).toBeLessThan(8192);
       expect(request.searchParams.get("price")).toBe("lte.500");
+      expect(request.searchParams.get("is_demo")).toBe("eq.false");
       expect(request.searchParams.getAll("brand_id")).toEqual([
         "in.(brand-burger-king)",
         'not.in.("brand-rostics")',
@@ -159,6 +160,7 @@ it("widens the price window after grouping and completes portions above the cuto
   const priceWindows: string[][] = [];
   const fetch = vi.fn<typeof globalThis.fetch>(async (input) => {
     const { searchParams } = new URL(input instanceof Request ? input.url : input);
+    expect(searchParams.get("is_demo")).toBe("eq.false");
     const bounds = searchParams.getAll("price");
     priceWindows.push(bounds);
     const upperBound = Number(bounds[0]?.split(".")[1]);
@@ -252,17 +254,50 @@ it("uses catalog rows already loaded and shares the full budget data across filt
   }
 });
 
-it("keeps a quick card visit in the same analytics funnel as a deferred mixed search", async () => {
+it("limits public brands, counts, offer links, and favorites to real records", async () => {
+  const reads: Array<[string, string | null]> = [];
+  const fetch = vi.fn<typeof globalThis.fetch>(async (input) => {
+    const url = new URL(input instanceof Request ? input.url : input);
+    const table = url.pathname.split("/").at(-1) ?? "";
+    const filters: Record<string, string> = {
+      brands: "offers.is_demo",
+      offers: "is_demo",
+      favorites: "offer.is_demo",
+    };
+    reads.push([table, url.searchParams.get(filters[table] ?? "")]);
+    return new Response("[]", { headers: { "content-range": "*/0" } });
+  });
+  const client = createClient("https://example.com", "test-key", {
+    global: { fetch },
+    auth: { persistSession: false },
+  });
+  const clientSpy = vi.spyOn(supabaseClient, "getSupabaseClient").mockReturnValue(client);
+  const userSpy = vi
+    .spyOn(supabaseClient, "getSupabaseUserId")
+    .mockResolvedValue("catalog-test-user");
+  try {
+    expect(await supabaseApi.listCatalogBrands(1000)).toEqual([]);
+    expect(await supabaseApi.listCatalogBudgetOffers(1000, 150)).toEqual([]);
+    expect(await supabaseApi.findCheapestOfferPrice("regular")).toBeNull();
+    expect(await supabaseApi.getOffer("a-demo-id")).toBeNull();
+    expect(await supabaseApi.listFavorites()).toEqual([]);
+    expect(reads).toEqual([
+      ["brands", "eq.false"],
+      ["offers", "eq.false"],
+      ["offers", "eq.false"],
+      ["offers", "eq.false"],
+      ["favorites", "eq.false"],
+    ]);
+  } finally {
+    userSpy.mockRestore();
+    clientSpy.mockRestore();
+  }
+});
+
+it("keeps a quick card visit in the same analytics funnel as a deferred real search", async () => {
   window.sessionStorage.clear();
   const writes: Array<{ name: string; params: Record<string, unknown> }> = [];
-  const modes: string[] = [];
-  const fetch = vi.fn<typeof globalThis.fetch>(async (input, init) => {
-    const url = new URL(input instanceof Request ? input.url : input);
-    if (url.pathname.endsWith("/offers")) {
-      const mode = url.searchParams.get("is_demo") ?? "";
-      modes.push(mode);
-      return new Response(JSON.stringify([{ id: mode }]));
-    }
+  const fetch = vi.fn<typeof globalThis.fetch>(async (_input, init) => {
     writes.push(JSON.parse(String(init?.body)));
     return new Response(null, { status: 201 });
   });
@@ -312,12 +347,9 @@ it("keeps a quick card visit in the same analytics funnel as a deferred mixed se
     ]);
     expect(writes[1]?.params).toMatchObject({
       ...searchEvent,
-      data_mode: "mixed",
-      event_data_mode: "real",
       client_occurred_at: expect.any(String),
     });
-    expect(writes.map(({ params }) => params["data_mode"])).toEqual(["mixed", "mixed", "mixed"]);
-    expect(modes.sort()).toEqual(["eq.false", "eq.true"]);
+    expect(writes.map(({ params }) => params["data_mode"])).toEqual(["real", "real", "real"]);
 
     const unavailable = supabaseApi.trackEvent(
       "search_completed",

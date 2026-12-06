@@ -15,6 +15,17 @@ export type AnalyticsDataMode = "demo" | "real" | "mixed";
 // (dev-сервер) работает с настоящим каталогом Supabase, как и опубликованный сайт.
 export const USE_MOCK_CATALOG =
   import.meta.env.VITE_API_MODE === "mock" || import.meta.env.MODE === "test";
+const TEAM_SUPABASE_URL = "https://bxtqwlkmjxalsiuusgdq.supabase.co";
+export const CATALOG_SUPABASE_URL = import.meta.env.VITE_SUPABASE_URL || TEAM_SUPABASE_URL;
+const IS_TEAM_CATALOG = CATALOG_SUPABASE_URL === TEAM_SUPABASE_URL;
+const preparedCatalogSetting = import.meta.env["VITE_PREPARED_CATALOG"];
+export const USE_PREPARED_CATALOG =
+  (IS_TEAM_CATALOG &&
+    (preparedCatalogSetting === "true" ||
+      (preparedCatalogSetting !== "false" && import.meta.env.PROD))) ||
+  (preparedCatalogSetting === "true" &&
+    CATALOG_SUPABASE_URL === "https://wkuwlmlhhgbtontyegkb.supabase.co");
+export const USE_TEAM_CATALOG_VIEW = USE_PREPARED_CATALOG && IS_TEAM_CATALOG;
 const DEFAULT_DATA_MODE = USE_MOCK_CATALOG ? "demo" : "real";
 
 export function getOffersDataMode(offers: readonly Pick<Offer, "is_demo">[]): AnalyticsDataMode {

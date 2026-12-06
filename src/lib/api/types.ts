@@ -1,4 +1,5 @@
 import type { OfferFilters } from "../filters";
+import type { CatalogCard } from "../catalog";
 import type { VkusnoMenuPeriod } from "../vkusnoMenu";
 
 export type Channel = "in_restaurant" | "app" | "delivery" | "takeaway";
@@ -15,6 +16,8 @@ export interface Brand {
 
 export interface OfferAddress {
   address: string;
+  composition?: string[];
+  price?: number;
   oldPrice: number | null;
   sourceUrl?: string;
   distanceMeters?: number;
@@ -29,6 +32,7 @@ export interface Offer {
   title: string;
   /** Целые рубли. */
   price: number;
+  priceRange?: { min: number; max: number };
   old_price: number | null;
   composition: string[];
   conditions: string;
@@ -47,6 +51,7 @@ export interface Offer {
   checked_at: string;
   is_demo: boolean;
   addresses?: OfferAddress[];
+  addressCount?: number;
   relatedOfferIds?: string[];
   menuVariantCount?: number;
 }
@@ -89,16 +94,24 @@ export type CatalogPageQuery = Omit<CatalogScope, "metro"> & {
   maxPrice: number;
   pageSize: number;
   menuPeriod: VkusnoMenuPeriod;
+  sort?: SortOrder;
   filters: Omit<OfferFilters, "metro">;
 };
 
 export interface CatalogPage {
   offers: Offer[];
-  additionalPortions: Offer[];
-  loadedComboFamilies: Array<"stripsy" | "naggetsy">;
+  brands: Array<Omit<Brand, "color"> & { color: string | null }>;
+  additionalOffers: Offer[];
+  loadedPriceSources: string[];
   priceCeiling: number;
   shownCount: number;
   hasMore: boolean;
+  prepared?: { cards: CatalogCard[]; budgetCount: number; resultsCount: number };
+}
+
+export interface OfferPriceRangeQuery {
+  budget: number;
+  query?: string | undefined;
 }
 
 export interface CatalogBudgetStats {
@@ -218,6 +231,7 @@ export interface Api {
     metro?: string,
     metroWide?: boolean,
     menuPeriod?: VkusnoMenuPeriod,
+    priceRange?: OfferPriceRangeQuery,
   ): Promise<Offer | null>;
   getMetroCatalog?(): Promise<MetroCatalog>;
   listFavorites(): Promise<FavoriteItem[]>;

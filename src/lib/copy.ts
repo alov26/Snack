@@ -1,5 +1,5 @@
 import type { Category, Channel } from "./api";
-import { formatPrice, plural } from "./format";
+import { formatPrice, formatPriceRange, plural } from "./format";
 
 /** Все тексты интерфейса. */
 export const copy = {
@@ -122,8 +122,8 @@ export const copy = {
     noExpiry: "бессрочно",
     oldPrice: "Старая цена",
     price: "Цена",
-    priceAria: (price: number, title: string) =>
-      `Цена ${formatPrice(price)}. Подробнее о предложении «${title}»`,
+    priceAria: (price: number, title: string, maxPrice = price) =>
+      `Цена ${formatPriceRange(price, maxPrice)}. Подробнее о предложении «${title}»`,
     addressCount: (count: number) => `${count} ${plural(count, ["адрес", "адреса", "адресов"])}`,
     comboTitle: { stripsy: "Стрипсы Комбо", naggetsy: "Наггетсы Комбо" },
     comboComposition: {

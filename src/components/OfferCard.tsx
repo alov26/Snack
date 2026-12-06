@@ -9,7 +9,7 @@ import { FavoriteButton } from "@/components/FavoriteButton";
 import { PriceSticker } from "@/components/PriceSticker";
 import { buttonVariants } from "@/components/ui/button";
 import type { Offer } from "@/lib/api";
-import type { CatalogCard, ComboPortion } from "@/lib/catalog";
+import { resolveOfferEmoji, type CatalogCard, type ComboPortion } from "@/lib/catalog";
 import { copy } from "@/lib/copy";
 import { formatDate, formatDistance, isExpired } from "@/lib/format";
 import { iconProps } from "@/lib/icons";
@@ -22,7 +22,7 @@ interface OfferCardProps {
   index: number;
   from: OfferSource;
   /** Бюджет и сортировка, с которыми вернуться в каталог. */
-  back?: Pick<CatalogSearch, "budget" | "sort" | "metro" | "metroWide"> | undefined;
+  back?: Pick<CatalogSearch, "budget" | "sort" | "metro" | "metroWide" | "q"> | undefined;
   hideDemoBadge?: boolean;
   metroDistance?: number | undefined;
   combo?: CatalogCard["combo"];
@@ -40,7 +40,13 @@ export function OfferCard({
   addressCount = offer.addresses?.length ?? 0,
 }: OfferCardProps) {
   const { simulate, sid } = useSearch({ strict: false });
-  const offerSearch = { ...back, from, simulate, sid };
+  const offerSearch = {
+    ...back,
+    from,
+    simulate,
+    sid,
+    range: from === "catalog" && offer.priceRange ? (1 as const) : undefined,
+  };
   const largestPortion = combo?.portions.reduce<ComboPortion | undefined>(
     (largest, portion) => (!largest || portion.quantity > largest.quantity ? portion : largest),
     undefined,
@@ -48,7 +54,8 @@ export function OfferCard({
   const titleOffer = largestPortion?.offers[0] ?? offer;
   const expired = isExpired(offer.valid_to);
   // Справа сверху стоит наклейка: текст рядом с ней получает отступ.
-  const hasSticker = Boolean(offer.emoji);
+  const emoji = resolveOfferEmoji(offer);
+  const hasSticker = Boolean(emoji);
 
   return (
     <article
@@ -57,10 +64,10 @@ export function OfferCard({
         expired && "bg-paper grayscale",
       )}
     >
-      {offer.emoji ? (
+      {emoji ? (
         // Наклейка выступает за край карточки на 12px и не перехватывает клики.
         <EmojiSticker
-          emoji={offer.emoji}
+          emoji={emoji}
           brand={offer.brand}
           className="pointer-events-none absolute -top-3 -right-3 z-[2]"
         />

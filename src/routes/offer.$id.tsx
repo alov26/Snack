@@ -24,7 +24,14 @@ import { useVkusnoMenuPeriod } from "@/hooks/useVkusnoMenuPeriod";
 import { api, type Offer } from "@/lib/api";
 import { CITY_LABEL } from "@/lib/config";
 import { copy } from "@/lib/copy";
-import { daysLeft, formatDate, formatDistance, formatFullDate, formatPrice } from "@/lib/format";
+import {
+  daysLeft,
+  formatDate,
+  formatDistance,
+  formatFullDate,
+  formatPrice,
+  formatPriceRange,
+} from "@/lib/format";
 import { iconProps } from "@/lib/icons";
 import { parseOfferSearch } from "@/lib/search";
 import { cn } from "@/lib/utils";
@@ -54,12 +61,16 @@ function OfferPage() {
     search.metro,
     search.metroWide === 1,
     search.from === "catalog" ? menuPeriod : undefined,
+    search.range && search.budget !== undefined
+      ? { budget: search.budget, query: search.q }
+      : undefined,
   );
   const source = search.from ?? "direct";
   const backSearch = {
     budget: search.budget,
     sort: search.sort,
     simulate: search.simulate,
+    q: search.q,
     sid: search.sid,
     metro: search.metro,
     metroWide: search.metroWide,
@@ -80,7 +91,7 @@ function OfferPage() {
       ...(search.sid ? { search_id: search.sid } : {}),
       data_mode: loaded.is_demo ? "demo" : "real",
     });
-  }, [loaded, source]);
+  }, [loaded, source, search.sid]);
 
   const backLink = (
     <Link
@@ -152,6 +163,7 @@ function OfferDetails({ offer, searchId }: { offer: Offer; searchId?: string | u
   const expired = left !== null && left < 0;
   const channels = offer.channels.map((channel) => copy.channels[channel]).join(", ");
   const addresses = offer.addresses ?? [];
+  const defaultComposition = offer.composition.join(", ");
   const hasMenuVariants = (offer.menuVariantCount ?? 0) > 1;
   const trackLink = () => {
     void api.trackEvent("offer_link_clicked", {
@@ -206,6 +218,8 @@ function OfferDetails({ offer, searchId }: { offer: Offer; searchId?: string | u
               {addresses.map(
                 ({
                   address,
+                  composition,
+                  price,
                   oldPrice,
                   sourceUrl,
                   distanceMeters,
@@ -213,9 +227,12 @@ function OfferDetails({ offer, searchId }: { offer: Offer; searchId?: string | u
                   availabilityNotes,
                   menuVariants,
                 }) => (
-                  <li key={address}>
+                  <li key={JSON.stringify([address, price])}>
                     <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
                       <span>{address}</span>
+                      {offer.priceRange && price !== undefined ? (
+                        <span className="text-sm font-semibold">{formatPrice(price)}</span>
+                      ) : null}
                       {distanceMeters !== undefined ? (
                         <span className="text-sm font-semibold">
                           {copy.metro.distance(formatDistance(distanceMeters))}
@@ -243,6 +260,9 @@ function OfferDetails({ offer, searchId }: { offer: Offer; searchId?: string | u
                         {note}
                       </p>
                     ))}
+                    {composition && composition.join(", ") !== defaultComposition ? (
+                      <p className="text-sm text-muted-foreground">{composition.join(", ")}</p>
+                    ) : null}
                     {hasMenuVariants && menuVariants ? (
                       <ul className="mt-1 space-y-2 text-sm text-muted-foreground">
                         {menuVariants.map(({ composition, sourceUrl, availability }) => (
@@ -332,7 +352,10 @@ function OfferDetails({ offer, searchId }: { offer: Offer; searchId?: string | u
         >
           <p className="shrink-0 font-display text-2xl font-extrabold whitespace-nowrap">
             <span className="sr-only">{copy.card.price}: </span>
-            {formatPrice(offer.price)}
+            {formatPriceRange(
+              offer.priceRange?.min ?? offer.price,
+              offer.priceRange?.max ?? offer.price,
+            )}
           </p>
           <a
             href={offer.source_url}

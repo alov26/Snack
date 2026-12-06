@@ -42,6 +42,7 @@ export type {
   MetroStation,
   Offer,
   OfferAddress,
+  OfferPriceRangeQuery,
   Point,
   SortOrder,
 } from "./types";

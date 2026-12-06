@@ -128,7 +128,7 @@ function PortionOptions({ portion, search, trigger }: PortionProps & { trigger: 
                 >
                   <span className="font-semibold">{price}</span>
                   <span className="text-sm text-muted-foreground">
-                    {copy.card.addressCount(offer.addresses?.length ?? 0)}
+                    {copy.card.addressCount(offer.addressCount ?? offer.addresses?.length ?? 0)}
                   </span>
                 </Link>
                 <FavoriteButton

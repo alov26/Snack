@@ -45,8 +45,15 @@ export function PriceStickerFace({
 }
 
 export function PriceSticker({ offer, tilt = "left", size = "md", search }: PriceStickerProps) {
+  const { min, max } = offer.priceRange ?? { min: offer.price, max: offer.price };
   const sticker = (
-    <PriceStickerFace offer={offer} tilt={tilt} size={size} className={search ? "press" : ""} />
+    <PriceStickerFace
+      offer={{ price: min, brand: offer.brand }}
+      maxPrice={max}
+      tilt={tilt}
+      size={size}
+      className={search ? "press" : ""}
+    />
   );
 
   return (
@@ -56,7 +63,7 @@ export function PriceSticker({ offer, tilt = "left", size = "md", search }: Pric
           to="/offer/$id"
           params={{ id: offer.id }}
           search={search}
-          aria-label={copy.card.priceAria(offer.price, offer.title)}
+          aria-label={copy.card.priceAria(min, offer.title, max)}
           className="inline-flex rounded-2xl"
         >
           {sticker}

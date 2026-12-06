@@ -16,17 +16,6 @@
 
 React, Vite, TypeScript, TanStack Router и Query, Tailwind CSS, shadcn/ui. Данные — отдельный проект Supabase команды. Фронтенд хостит Lovable.
 
-## Запуск
-
-```sh
-bun install
-bun dev
-```
-
-Скопируй `.env.example` в `.env.local` и укажи `VITE_SUPABASE_URL` и публичный ключ `VITE_SUPABASE_ANON_KEY`. Без `VITE_API_MODE=mock` сайт использует Supabase. Mock-режим с выдуманными карточками: `VITE_API_MODE=mock`. Для тестового трафика аналитики: `VITE_ANALYTICS_IS_TEST=true`. В проект нельзя класть пароль БД, `service_role` и ключи `sb_secret_…`.
-
-Тесты и сборка: `bun run test`, `bun run build`.
-
 ## Структура
 
 - `src/routes` — страницы: каталог, акция, избранное, аналитика.
@@ -35,15 +24,3 @@ bun dev
 - `src/lib/copy.ts` — все тексты; `src/lib/config.ts` — город и лимиты бюджета.
 - `backend/supabase` — SQL схемы, каталога и аналитики.
 - `docs` — аналитика (`docs/analytics`) и журнал изменений каталога (`docs/site-changes.md`).
-
-Правила работы с кодом — в [AGENTS.md](AGENTS.md).
-
-## Supabase
-
-1. Применить `backend/supabase/001_schema.sql`, затем загрузить каталог; миграции аналитики — `003`–`005`.
-2. В Authentication → Sign In / Providers включить **Allow anonymous sign-ins**.
-3. Каталог показывает только реальные предложения (`is_demo = false`).
-
-## Ветки и публикация
-
-Изменения идут в ветки `codex/*` и вливаются через PR в `main`; `main` подключён к Lovable и обновляет предпросмотр. Публичный сайт обновляется кнопкой **Publish** (**Update**) в Lovable. Не переписывай историю запушенных коммитов.

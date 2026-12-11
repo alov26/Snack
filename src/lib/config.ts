@@ -15,6 +15,15 @@ export type AnalyticsDataMode = "demo" | "real" | "mixed";
 // (dev-сервер) работает с настоящим каталогом Supabase, как и опубликованный сайт.
 export const USE_MOCK_CATALOG =
   import.meta.env.VITE_API_MODE === "mock" || import.meta.env.MODE === "test";
+/**
+ * Кнопка «Отправить в Telegram» (ДЗ №3). Показывается в учебном режиме с заглушкой и там,
+ * где команда включила интеграцию: VITE_TELEGRAM_ENABLED=true, когда серверная функция развёрнута.
+ */
+export const TELEGRAM_ENABLED =
+  USE_MOCK_CATALOG || import.meta.env["VITE_TELEGRAM_ENABLED"] === "true";
+/** Ссылка на тестовый чат (необязательно): по ней человек находит отправленное сообщение. */
+export const TELEGRAM_CHAT_URL: string | undefined =
+  import.meta.env["VITE_TELEGRAM_CHAT_URL"] || undefined;
 const TEAM_SUPABASE_URL = "https://bxtqwlkmjxalsiuusgdq.supabase.co";
 export const CATALOG_SUPABASE_URL = import.meta.env.VITE_SUPABASE_URL || TEAM_SUPABASE_URL;
 const IS_TEAM_CATALOG = CATALOG_SUPABASE_URL === TEAM_SUPABASE_URL;

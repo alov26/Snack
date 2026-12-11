@@ -595,6 +595,17 @@ export const supabaseApi: Api & Required<Pick<Api, "listCatalogPage">> = {
     if (error) throw supabaseError(error, status);
   },
 
+  async sendToTelegram({ offerId, address }) {
+    // Серверная функция telegram-send (см. docs/telegram-integration.md): chat_id и токен только на сервере.
+    const { data, error } = await getSupabaseClient().functions.invoke("telegram-send", {
+      body: { offer_id: offerId, ...(address ? { address } : {}) },
+    });
+    if (error) throw new ApiError("network", error.message);
+    const status = (data as { status?: unknown } | null)?.status;
+    if (status === "sent" || status === "already_sent") return { status };
+    throw new ApiError("unknown");
+  },
+
   async trackEvent(name, params) {
     // Reserve the event's place immediately, even if its search counts are still loading.
     const payload = Promise.resolve(params).catch(() => null);

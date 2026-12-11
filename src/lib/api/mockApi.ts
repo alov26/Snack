@@ -21,7 +21,7 @@ const KEYS = {
 const MAX_STORED_EVENTS = 500;
 
 /** Режимы для проверки состояний: добавьте к адресу ?simulate=error | save_error | slow | empty. */
-type Simulate = "error" | "save_error" | "slow" | "empty";
+type Simulate = "error" | "save_error" | "telegram_error" | "slow" | "empty";
 
 interface StoredFavorite {
   offer_id: string;
@@ -41,7 +41,11 @@ interface StoredEvent {
 function getSimulate(): Simulate | null {
   if (typeof window === "undefined") return null;
   const value = new URLSearchParams(window.location.search).get("simulate");
-  return value === "error" || value === "save_error" || value === "slow" || value === "empty"
+  return value === "error" ||
+    value === "save_error" ||
+    value === "telegram_error" ||
+    value === "slow" ||
+    value === "empty"
     ? value
     : null;
 }
@@ -137,6 +141,26 @@ function isActive(offer: Offer): boolean {
   return offer.valid_to === null || offer.valid_to >= todayIso();
 }
 
+const TELEGRAM_SENDS_KEY = "perekus.telegram_sends";
+
+function readTelegramSends(): string[] {
+  if (typeof window === "undefined") return [];
+  try {
+    const parsed: unknown = JSON.parse(window.localStorage.getItem(TELEGRAM_SENDS_KEY) ?? "[]");
+    return Array.isArray(parsed) ? parsed.filter((item): item is string => typeof item === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeTelegramSends(keys: string[]): void {
+  try {
+    window.localStorage.setItem(TELEGRAM_SENDS_KEY, JSON.stringify(keys));
+  } catch {
+    // Нет хранилища — повтор в заглушке просто не запомнится.
+  }
+}
+
 export const mockApi: Api = {
   async listOffers({ maxPrice, sort, brandIds, hiddenBrandIds }) {
     const mode = await respond("read");
@@ -198,6 +222,20 @@ export const mockApi: Api = {
   async removeFavorite(offerId) {
     await respond("write");
     writeFavorites(readFavorites().filter((item) => item.offer_id !== offerId));
+  },
+
+  async sendToTelegram({ offerId, address }) {
+    const mode = await respond("write");
+    if (mode === "telegram_error") throw new ApiError("network", "Simulated Telegram error");
+    if (!getMockOffers().some((offer) => offer.id === offerId)) {
+      throw new ApiError("not_found", "Offer not found");
+    }
+    // Ключ повтора как на сервере: акция + адрес + день.
+    const key = [offerId, address ?? "", new Date().toISOString().slice(0, 10)].join("|");
+    const sent = readTelegramSends();
+    if (sent.includes(key)) return { status: "already_sent" };
+    writeTelegramSends([...sent, key]);
+    return { status: "sent" };
   },
 
   async trackEvent(name, params) {

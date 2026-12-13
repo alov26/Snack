@@ -16,11 +16,14 @@ export type AnalyticsDataMode = "demo" | "real" | "mixed";
 export const USE_MOCK_CATALOG =
   import.meta.env.VITE_API_MODE === "mock" || import.meta.env.MODE === "test";
 /**
- * Кнопка «Отправить в Telegram» (ДЗ №3). Показывается в учебном режиме с заглушкой и там,
- * где команда включила интеграцию: VITE_TELEGRAM_ENABLED=true, когда серверная функция развёрнута.
+ * Кнопка «Отправить в Telegram» (ДЗ №3). Показывается в режиме заглушки, в предпросмотре и
+ * локальном запуске (DEV) и на опубликованном сайте только при VITE_TELEGRAM_ENABLED=true,
+ * когда серверная функция развёрнута.
  */
 export const TELEGRAM_ENABLED =
-  USE_MOCK_CATALOG || import.meta.env["VITE_TELEGRAM_ENABLED"] === "true";
+  USE_MOCK_CATALOG ||
+  import.meta.env.DEV ||
+  import.meta.env["VITE_TELEGRAM_ENABLED"] === "true";
 /** Ссылка на тестовый чат (необязательно): по ней человек находит отправленное сообщение. */
 export const TELEGRAM_CHAT_URL: string | undefined =
   import.meta.env["VITE_TELEGRAM_CHAT_URL"] || undefined;

@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import { useToast } from "@/components/Toast";
 import { api, ApiError, type Offer } from "@/lib/api";
@@ -19,9 +19,6 @@ export function useTelegramSend(offer: Offer, searchId?: string) {
   const [statuses, setStatuses] = useState<Record<string, TelegramSendStatus>>({});
   const busy = useRef(new Set<string>());
   const sendRef = useRef<(address?: string) => void>(() => {});
-
-  const setStatus = (key: string, status: TelegramSendStatus) =>
-    setStatuses((previous) => ({ ...previous, [key]: status }));
 
   const track = useCallback(
     (name: Parameters<typeof api.trackEvent>[0], address: string | undefined, errorCode?: string) => {
@@ -50,7 +47,7 @@ export function useTelegramSend(offer: Offer, searchId?: string) {
       const key = keyOf(address);
       if (busy.current.has(key)) return;
       busy.current.add(key);
-      setStatus(key, "sending");
+      setStatuses((previous) => ({ ...previous, [key]: "sending" }));
       track("telegram_send_clicked", address);
 
       const chatAction = TELEGRAM_CHAT_URL
@@ -67,7 +64,7 @@ export function useTelegramSend(offer: Offer, searchId?: string) {
       request
         .then((result) => {
           const already = result.status === "already_sent";
-          setStatus(key, already ? "already_sent" : "sent");
+          setStatuses((previous) => ({ ...previous, [key]: already ? "already_sent" : "sent" }));
           toast.show({
             kind: "success",
             message: already ? copy.telegram.toastAlreadySent : copy.telegram.toastSent,
@@ -76,7 +73,7 @@ export function useTelegramSend(offer: Offer, searchId?: string) {
           track(already ? "telegram_send_already_sent" : "telegram_send_sent", address);
         })
         .catch((error: unknown) => {
-          setStatus(key, "failed");
+          setStatuses((previous) => ({ ...previous, [key]: "failed" }));
           toast.show({
             kind: "error",
             message: copy.telegram.toastFailed,
@@ -90,7 +87,9 @@ export function useTelegramSend(offer: Offer, searchId?: string) {
     },
     [offer.id, toast, track],
   );
-  sendRef.current = send;
+  useEffect(() => {
+    sendRef.current = send;
+  }, [send]);
 
   const statusFor = (address?: string): TelegramSendStatus => statuses[keyOf(address)] ?? "idle";
 

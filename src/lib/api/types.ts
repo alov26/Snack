@@ -127,6 +127,10 @@ export type EventName =
   | "favorite_removed"
   | "favorite_save_failed"
   | "offer_link_clicked"
+  | "telegram_send_clicked"
+  | "telegram_send_sent"
+  | "telegram_send_already_sent"
+  | "telegram_send_failed"
   | "filter_applied"
   | "filters_cleared";
 
@@ -193,7 +197,31 @@ export type EventParams = {
     search_id?: string;
     data_mode?: CatalogDataMode;
   };
+  telegram_send_clicked: TelegramEventBase;
+  telegram_send_sent: TelegramEventBase;
+  telegram_send_already_sent: TelegramEventBase;
+  telegram_send_failed: TelegramEventBase & { error_code: string };
 };
+
+/** Общие поля событий отправки в Telegram. has_address — выбран ли адрес для маршрута. */
+export type TelegramEventBase = {
+  offer_id: string;
+  brand_id: string;
+  has_address: boolean;
+  search_id?: string;
+  data_mode?: CatalogDataMode;
+};
+
+export interface TelegramSendInput {
+  offerId: string;
+  /** Адрес ресторана для ссылки на маршрут. Без адреса сообщение уходит без маршрута. */
+  address?: string;
+}
+
+export interface TelegramSendResult {
+  /** sent — сообщение отправлено; already_sent — такая отправка уже была сегодня. */
+  status: "sent" | "already_sent";
+}
 
 export type ApiErrorCode = "network" | "forbidden" | "not_found" | "unknown";
 
@@ -238,6 +266,12 @@ export interface Api {
   /** Идемпотентно. */
   addFavorite(offerId: string): Promise<void>;
   removeFavorite(offerId: string): Promise<void>;
+  /**
+   * Отправляет акцию (и маршрут до адреса) в тестовый чат Telegram.
+   * Идемпотентно: повтор с теми же offerId и address в тот же день даёт already_sent.
+   * Получатель хранится на сервере и от клиента не принимается.
+   */
+  sendToTelegram?(input: TelegramSendInput, signal?: AbortSignal): Promise<TelegramSendResult>;
   /** Не бросает ошибок и не блокирует интерфейс. */
   trackEvent<Name extends EventName>(
     name: Name,

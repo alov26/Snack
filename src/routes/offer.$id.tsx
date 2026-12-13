@@ -17,13 +17,14 @@ import { BrandPill } from "@/components/BrandPill";
 import { EmojiSticker } from "@/components/EmojiSticker";
 import { FavoriteButton } from "@/components/FavoriteButton";
 import { PriceSticker } from "@/components/PriceSticker";
+import { TelegramSendButton } from "@/components/TelegramSendButton";
 import { OfferPageSkeleton } from "@/components/Skeletons";
 import { EmptyState, ErrorState } from "@/components/States";
 import { buttonVariants } from "@/components/ui/button";
 import { useOffer } from "@/hooks/useOffer";
 import { useVkusnoMenuPeriod } from "@/hooks/useVkusnoMenuPeriod";
 import { api, type Offer } from "@/lib/api";
-import { CITY_LABEL } from "@/lib/config";
+import { CITY_LABEL, TELEGRAM_ENABLED } from "@/lib/config";
 import { copy } from "@/lib/copy";
 import {
   daysLeft,
@@ -36,6 +37,9 @@ import {
 import { iconProps } from "@/lib/icons";
 import { parseOfferSearch } from "@/lib/search";
 import { cn } from "@/lib/utils";
+
+/** Кнопка маршрута в Telegram есть у первых адресов списка, чтобы страница не превращалась в стену кнопок. */
+const TELEGRAM_ADDRESS_LIMIT = 5;
 
 export const Route = createFileRoute("/offer/$id")({
   validateSearch: parseOfferSearch,
@@ -207,7 +211,7 @@ function OfferDetails({
             menuAvailability,
             availabilityNotes,
             menuVariants,
-          }) => (
+          }, index) => (
             <li key={JSON.stringify([address, price])}>
               <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
                 <span>{address}</span>
@@ -225,6 +229,17 @@ function OfferDetails({
                   </span>
                 ) : null}
               </div>
+              {TELEGRAM_ENABLED && !expired && index < TELEGRAM_ADDRESS_LIMIT ? (
+                <div className="mt-1.5">
+                  <TelegramSendButton
+                    offer={offer}
+                    searchId={searchId}
+                    address={address}
+                    variant="route"
+                    size="sm"
+                  />
+                </div>
+              ) : null}
               {sourceUrl && !expired ? (
                 <a
                   href={sourceUrl}
@@ -333,6 +348,14 @@ function OfferDetails({
       <div className="flex flex-col gap-3 border-t-[2.5px] border-ink pt-6">
         <div className="flex flex-wrap gap-3">
           <FavoriteButton offer={offer} searchId={searchId} size="default" />
+          {TELEGRAM_ENABLED && !expired ? (
+            <TelegramSendButton
+              offer={offer}
+              searchId={searchId}
+              {...(addresses.length === 1 && addresses[0] ? { address: addresses[0].address } : {})}
+              label={addresses.length > 1 ? copy.telegram.sendOffer : copy.telegram.send}
+            />
+          ) : null}
           {!expired ? (
             <a
               href={offer.source_url}
@@ -350,6 +373,9 @@ function OfferDetails({
           ) : null}
         </div>
         {!expired ? <p className="text-sm text-muted-foreground">{copy.offer.sourceHint}</p> : null}
+        {TELEGRAM_ENABLED && !expired && addresses.length > 1 ? (
+          <p className="text-sm text-muted-foreground">{copy.telegram.routeHint}</p>
+        ) : null}
       </div>
 
       <Section title={copy.offer.where} icon={<MapPin {...iconProps} />}>

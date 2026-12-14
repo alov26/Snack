@@ -1,6 +1,7 @@
 import { createHash, timingSafeEqual } from "node:crypto";
 import { createClient } from "npm:@supabase/supabase-js@2.119.2";
 import { readOfferAddress } from "../_shared/offerAddress.ts";
+import { telegramMapLinks } from "./maps.ts";
 
 const env = Deno.env;
 const url = env.get("SUPABASE_URL")!;
@@ -107,14 +108,9 @@ async function createRequest(owner: string, input: Record<string, unknown>) {
     lines.push(`<a href="${escapeHtml(source.href)}">Источник акции</a>`);
   }
   if (address) {
-    const destination =
-      offer.city && !address.toLowerCase().startsWith(offer.city.toLowerCase())
-        ? `${offer.city}, ${address}`
-        : address;
-    const route = new URL("https://yandex.ru/maps/");
-    route.searchParams.set("rtext", `~${destination}`);
-    route.searchParams.set("rtt", "auto");
-    lines.push(`<a href="${escapeHtml(route.href)}">Построить маршрут</a>`);
+    for (const link of telegramMapLinks(offer_id, address, offer.city)) {
+      lines.push(`<a href="${escapeHtml(link.url)}">${link.title}</a>`);
+    }
   }
 
   const { data, error: insertError } = await db

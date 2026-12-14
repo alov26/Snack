@@ -239,6 +239,18 @@ function getSessionDataMode(): CatalogDataMode {
   return "real";
 }
 
+async function invokeTelegram(body: Record<string, unknown>, signal?: AbortSignal) {
+  await getSupabaseUserId();
+  const { data, error } = await getSupabaseClient().functions.invoke<{
+    status?: unknown;
+    request_id?: unknown;
+    bot_url?: unknown;
+    expires_at?: unknown;
+  }>("telegram-send", { body, ...(signal ? { signal } : {}) });
+  if (error) throw new ApiError("network", error.message);
+  return data;
+}
+
 async function getMetroCatalog() {
   return (await import("./metroCatalog")).metroCatalog;
 }
@@ -595,14 +607,49 @@ export const supabaseApi: Api & Required<Pick<Api, "listCatalogPage">> = {
     if (error) throw supabaseError(error, status);
   },
 
-  async sendToTelegram({ offerId, address }) {
-    // Серверная функция telegram-send (см. docs/telegram-integration.md): chat_id и токен только на сервере.
-    const { data, error } = await getSupabaseClient().functions.invoke("telegram-send", {
-      body: { offer_id: offerId, ...(address ? { address } : {}) },
-    });
-    if (error) throw new ApiError("network", error.message);
-    const status = (data as { status?: unknown } | null)?.status;
-    if (status === "sent" || status === "already_sent") return { status };
+  async sendToTelegram({ offerId, address, searchId }, signal) {
+    const data = await invokeTelegram(
+      {
+        action: "create",
+        offer_id: offerId,
+        address,
+        search_id: searchId,
+        session_id: getSessionId(),
+        data_mode: getSessionDataMode(),
+        is_test: import.meta.env.VITE_ANALYTICS_IS_TEST === "true" || import.meta.env.DEV,
+      },
+      signal,
+    );
+    if (
+      data?.status !== "pending" ||
+      typeof data.request_id !== "string" ||
+      typeof data.bot_url !== "string" ||
+      !/^https:\/\/t\.me\/[A-Za-z0-9_]+\?start=[a-f0-9]{32}$/u.test(data.bot_url) ||
+      typeof data.expires_at !== "string" ||
+      !Number.isFinite(Date.parse(data.expires_at))
+    ) {
+      throw new ApiError("unknown");
+    }
+    return {
+      status: "pending",
+      requestId: data.request_id,
+      botUrl: data.bot_url,
+      expiresAt: data.expires_at,
+    };
+  },
+
+  async getTelegramSendStatus(requestId, signal) {
+    const data = await invokeTelegram({ action: "status", request_id: requestId }, signal);
+    const status = data?.status;
+    if (
+      status === "pending" ||
+      status === "sent" ||
+      status === "already_sent" ||
+      status === "error" ||
+      status === "uncertain" ||
+      status === "expired"
+    )
+      return status;
     throw new ApiError("unknown");
   },
 

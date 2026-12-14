@@ -45,6 +45,7 @@ export type {
   OfferPriceRangeQuery,
   Point,
   SortOrder,
+  TelegramDeliveryStatus,
   TelegramEventBase,
   TelegramSendInput,
   TelegramSendResult,

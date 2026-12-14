@@ -203,6 +203,7 @@ function OfferDetails({
         {addresses.map(
           ({
             address,
+            offerId: addressOfferId,
             composition,
             price,
             oldPrice,
@@ -235,6 +236,7 @@ function OfferDetails({
                     offer={offer}
                     searchId={searchId}
                     address={address}
+                    addressOfferId={addressOfferId}
                     variant="route"
                     size="sm"
                   />
@@ -352,7 +354,7 @@ function OfferDetails({
             <TelegramSendButton
               offer={offer}
               searchId={searchId}
-              {...(addresses.length === 1 && addresses[0] ? { address: addresses[0].address } : {})}
+              {...(addresses.length === 1 && addresses[0] ? { address: addresses[0].address, addressOfferId: addresses[0].offerId } : {})}
               label={addresses.length > 1 ? copy.telegram.sendOffer : copy.telegram.send}
             />
           ) : null}

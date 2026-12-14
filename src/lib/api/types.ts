@@ -16,6 +16,7 @@ export interface Brand {
 
 export interface OfferAddress {
   address: string;
+  offerId?: string;
   composition?: string[];
   price?: number;
   oldPrice: number | null;
@@ -216,12 +217,13 @@ export interface TelegramSendInput {
   offerId: string;
   /** Адрес ресторана для ссылки на маршрут. Без адреса сообщение уходит без маршрута. */
   address?: string;
+  searchId?: string;
 }
 
-export interface TelegramSendResult {
-  /** sent — сообщение отправлено; already_sent — такая отправка уже была сегодня. */
-  status: "sent" | "already_sent";
-}
+export type TelegramDeliveryStatus = "pending" | "sent" | "already_sent" | "error" | "uncertain" | "expired";
+export type TelegramSendResult =
+  | { status: "pending"; requestId: string; botUrl: string; expiresAt: string }
+  | { status: "sent" | "already_sent" };
 
 export type ApiErrorCode = "network" | "forbidden" | "not_found" | "unknown";
 
@@ -266,12 +268,8 @@ export interface Api {
   /** Идемпотентно. */
   addFavorite(offerId: string): Promise<void>;
   removeFavorite(offerId: string): Promise<void>;
-  /**
-   * Отправляет акцию (и маршрут до адреса) в тестовый чат Telegram.
-   * Идемпотентно: повтор с теми же offerId и address в тот же день даёт already_sent.
-   * Получатель хранится на сервере и от клиента не принимается.
-   */
   sendToTelegram?(input: TelegramSendInput, signal?: AbortSignal): Promise<TelegramSendResult>;
+  getTelegramSendStatus?(requestId: string, signal?: AbortSignal): Promise<TelegramDeliveryStatus>;
   /** Не бросает ошибок и не блокирует интерфейс. */
   trackEvent<Name extends EventName>(
     name: Name,

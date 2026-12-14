@@ -5,6 +5,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { BudgetForm } from "@/components/BudgetForm";
 import { CatalogFilters } from "@/components/CatalogFilters";
 import { MetroPicker } from "@/components/MetroPicker";
+import { WantPicker } from "@/components/WantPicker";
 import { OfferCard } from "@/components/OfferCard";
 import { OfferGridSkeleton } from "@/components/Skeletons";
 import { SortToggle } from "@/components/SortToggle";
@@ -495,8 +496,11 @@ function CatalogPage() {
     );
   };
 
+  // Станция метро не считается сбрасываемым фильтром: её убирают отдельно (выбор станции, «Без станции»).
+  const resettableFilters = activeFilters - (filters.metro ? 1 : 0);
+
   const resetFilters = () => {
-    if (activeFilters === 0) return;
+    if (resettableFilters === 0) return;
     setQueryInput("");
     setFilters(
       {
@@ -505,11 +509,14 @@ function CatalogPage() {
         brand: undefined,
         hide: undefined,
         soon: undefined,
-        metro: undefined,
-        metroWide: undefined,
       },
-      { cleared: activeFilters },
+      { cleared: resettableFilters },
     );
+  };
+
+  const clearCategories = () => {
+    if (filters.categories.length === 0) return;
+    setFilters({ cat: undefined }, { cleared: filters.categories.length });
   };
 
   const back = { budget, sort, q: search.q, metro: search.metro, metroWide: search.metroWide };
@@ -540,6 +547,12 @@ function CatalogPage() {
             onChange={setInput}
             onSubmit={submit}
             onPick={pick}
+            want={
+              <WantPicker
+                categories={filters.categories}
+                onToggle={(value) => toggleFilter("cat", "category", filters.categories, value)}
+              />
+            }
             metro={
               hasMetro ? (
                 <MetroPicker
@@ -589,6 +602,8 @@ function CatalogPage() {
         soon={filters.soon}
         onToggleSoon={toggleSoon}
         activeCount={activeFilters}
+        resettableCount={resettableFilters}
+        stationKept={Boolean(filters.metro)}
         onReset={resetFilters}
       />
 
@@ -691,6 +706,11 @@ function CatalogPage() {
               >
                 {station ? copy.metro.any : copy.filters.reset}
               </Button>
+              {filters.categories.length > 0 ? (
+                <Button variant="outline" onClick={clearCategories}>
+                  {copy.filters.clearCategories}
+                </Button>
+              ) : null}
             </EmptyState>
           </div>
         ) : (

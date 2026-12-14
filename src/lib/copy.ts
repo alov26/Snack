@@ -90,8 +90,14 @@ export const copy = {
     hideBrand: (name: string) => `Скрыть сеть ${name}`,
     soon: "⏳ Скоро закончится",
     reset: "Сбросить фильтры",
+    resetKeepStation: "Сбросить фильтры (станция остаётся)",
+    clearCategories: "Убрать типы еды",
     emptyTitle: "С такими фильтрами ничего нет",
     emptyHint: "Убери часть фильтров или увеличь бюджет.",
+  },
+  want: {
+    label: "Что хочу",
+    hint: "можно выбрать несколько",
   },
   metro: {
     label: "Станция метро или МЦК",

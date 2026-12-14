@@ -22,7 +22,11 @@ interface CatalogFiltersProps {
   onToggleHidden: (slug: string) => void;
   soon: boolean;
   onToggleSoon: () => void;
+  /** Все активные фильтры, включая станцию метро (для счётчика). */
   activeCount: number;
+  /** Сколько из них сбрасывает кнопка «Сбросить»: станция метро не входит. */
+  resettableCount: number;
+  stationKept: boolean;
   onReset: () => void;
 }
 
@@ -45,6 +49,8 @@ export function CatalogFilters({
   soon,
   onToggleSoon,
   activeCount,
+  resettableCount,
+  stationKept,
   onReset,
 }: CatalogFiltersProps) {
   // На телефоне блок свёрнут за кнопкой; на десктопе раскрыт всегда.
@@ -188,7 +194,7 @@ export function CatalogFilters({
               ))}
             </div>
           </div>
-          {activeCount > 0 ? (
+          {resettableCount > 0 ? (
             <Button
               type="button"
               variant="link"
@@ -196,7 +202,7 @@ export function CatalogFilters({
               className="self-start px-0 sm:self-auto"
               onClick={onReset}
             >
-              {copy.filters.reset}
+              {stationKept ? copy.filters.resetKeepStation : copy.filters.reset}
             </Button>
           ) : null}
         </div>

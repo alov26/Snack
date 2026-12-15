@@ -23,6 +23,9 @@ interface CatalogFiltersProps {
   soon: boolean;
   onToggleSoon: () => void;
   activeCount: number;
+  /** Фильтры, которые снимает «Сбросить» (без станции метро). */
+  resettableCount: number;
+  keepsMetro: boolean;
   onReset: () => void;
 }
 
@@ -45,6 +48,8 @@ export function CatalogFilters({
   soon,
   onToggleSoon,
   activeCount,
+  resettableCount,
+  keepsMetro,
   onReset,
 }: CatalogFiltersProps) {
   // На телефоне блок свёрнут за кнопкой; на десктопе раскрыт всегда.
@@ -188,7 +193,7 @@ export function CatalogFilters({
               ))}
             </div>
           </div>
-          {activeCount > 0 ? (
+          {resettableCount > 0 ? (
             <Button
               type="button"
               variant="link"
@@ -196,7 +201,7 @@ export function CatalogFilters({
               className="self-start px-0 sm:self-auto"
               onClick={onReset}
             >
-              {copy.filters.reset}
+              {keepsMetro ? copy.filters.resetKeepMetro : copy.filters.reset}
             </Button>
           ) : null}
         </div>

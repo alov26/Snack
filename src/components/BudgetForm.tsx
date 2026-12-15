@@ -14,12 +14,13 @@ interface BudgetFormProps {
   onSubmit: () => void;
   onPick: (amount: number) => void;
   metro?: ReactNode;
+  want?: ReactNode;
 }
 
 const INPUT_ID = "budget-input";
 const ERROR_ID = "budget-error";
 
-export function BudgetForm({ value, invalid, onChange, onSubmit, onPick, metro }: BudgetFormProps) {
+export function BudgetForm({ value, invalid, onChange, onSubmit, onPick, metro, want }: BudgetFormProps) {
   // Ошибка появляется после ухода из поля или нажатия кнопки, а не пока человек перепечатывает сумму.
   const [touched, setTouched] = useState(false);
   useEffect(() => {
@@ -39,8 +40,8 @@ export function BudgetForm({ value, invalid, onChange, onSubmit, onPick, metro }
         className={cn(
           "grid items-end gap-3",
           metro
-            ? "@min-[24rem]:grid-cols-[11.5rem_minmax(0,1fr)] @min-[36rem]:grid-cols-[11.5rem_minmax(0,1fr)_auto]"
-            : "@min-[24rem]:grid-cols-[minmax(11.5rem,1fr)_auto]",
+            ? "@min-[24rem]:grid-cols-[11.5rem_minmax(0,1fr)]"
+            : "@min-[24rem]:grid-cols-[minmax(11.5rem,1fr)]",
         )}
       >
         <div className="flex min-w-0 flex-col gap-2">
@@ -69,19 +70,6 @@ export function BudgetForm({ value, invalid, onChange, onSubmit, onPick, metro }
           </div>
         </div>
         {metro}
-        <Button
-          type="submit"
-          variant="pink"
-          size="lg"
-          className={cn(
-            "h-14 w-full @min-[24rem]:w-auto",
-            metro &&
-              "@min-[24rem]:col-span-2 @min-[24rem]:justify-self-end @min-[36rem]:col-span-1",
-          )}
-        >
-          <Search {...iconProps} />
-          {copy.catalog.submit}
-        </Button>
       </div>
       {showError ? (
         <p
@@ -106,6 +94,16 @@ export function BudgetForm({ value, invalid, onChange, onSubmit, onPick, metro }
           </Button>
         ))}
       </div>
+      {want}
+      <Button
+        type="submit"
+        variant="pink"
+        size="lg"
+        className="h-14 w-full @min-[24rem]:w-auto @min-[24rem]:self-start"
+      >
+        <Search {...iconProps} />
+        {copy.catalog.submit}
+      </Button>
     </form>
   );
 }

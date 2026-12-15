@@ -3,6 +3,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { BudgetForm } from "@/components/BudgetForm";
+import { ActiveFilters } from "@/components/ActiveFilters";
 import { BrandFilter } from "@/components/BrandFilter";
 import { WantPicker } from "@/components/WantPicker";
 import { MetroPicker } from "@/components/MetroPicker";
@@ -528,6 +529,18 @@ function CatalogPage() {
       </Button>
     ) : null;
 
+  const brandName = (slug: string) =>
+    brands?.find((brand) => brandSlug(brand) === slug)?.name ?? slug;
+  const activeLabels = [
+    ...filters.categories.map(
+      (value) => copy.filters.categories[value as keyof typeof copy.filters.categories] ?? value,
+    ),
+    ...filters.brands.map(brandName),
+    ...filters.hiddenBrands.map((value) => copy.filters.hiddenBrandChip(brandName(value))),
+    ...(filters.soon ? [copy.filters.soon] : []),
+    ...(urlQuery ? [`«${urlQuery}»`] : []),
+  ];
+
   const back = { budget, sort, q: search.q, metro: search.metro, metroWide: search.metroWide };
   const expandedRadius = formatDistance(EXPANDED_METRO_RADIUS_METERS);
   const largerChips = copy.catalog.emptyChips.filter((chip) => chip.value > budget);
@@ -627,6 +640,7 @@ function CatalogPage() {
             </Button>
           </div>
         </div>
+        <ActiveFilters labels={activeLabels} keepsStation={hasStation} onReset={resetFilters} />
         {showMenuPeriod ? (
           <p role="status" className="-mt-2 text-sm font-medium text-muted-foreground">
             {copy.catalog.vkusnoMenu[menuPeriod]}

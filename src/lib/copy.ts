@@ -92,6 +92,8 @@ export const copy = {
     soon: "⏳ Скоро закончится",
     reset: "Сбросить фильтры",
     resetKeepMetro: "Сбросить фильтры (станция остаётся)",
+    activeLabel: "Выбрано",
+    hiddenBrandChip: (name: string) => `Без ${name}`,
     wantLabel: "Что хочу · можно выбрать несколько",
     clearCategories: "Убрать типы еды",
     emptyTitle: "С такими фильтрами ничего нет",

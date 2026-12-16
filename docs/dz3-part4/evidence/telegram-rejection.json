@@ -1,0 +1,17 @@
+{
+  "telegram": {
+    "httpStatus": 404,
+    "ok": false,
+    "errorCode": 404
+  },
+  "journal": {
+    "request_id": "615e396d-8595-4326-b003-439f8e4d1e44",
+    "created_at": "2026-12-16T23:13:42.043Z",
+    "status": "error",
+    "error_code": "telegram_404",
+    "is_test": true,
+    "delivered": false,
+    "event_name": "telegram_send_error"
+  },
+  "replayedCalls": 0
+}

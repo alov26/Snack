@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 import type { DashboardData } from "@/lib/api";
-import { analyticsCards, analyticsDiagnostics, analyticsFilterRows } from "@/lib/analytics";
+import {
+  analyticsCards,
+  analyticsDiagnostics,
+  analyticsEventRows,
+  analyticsFilterRows,
+} from "@/lib/analytics";
 import { formatAnalyticsPercent } from "@/lib/format";
 
 // Local contract fixture only: never sent to the app, collector, or database.
@@ -69,6 +74,23 @@ describe("Aligned analytics contract (no client-side conversion calculation)", (
 
   it("uses unique sessions and activation counts separately for filters", () => {
     expect(analyticsFilterRows(report.filters)[0]?.slice(2)).toEqual(["3", "7"]);
+  });
+
+  it("merges legacy Telegram event names into the required DZ №3 names", () => {
+    expect(analyticsEventRows([
+      { name: "telegram_send_sent", count: 2 },
+      { name: "telegram_send_ok", count: 1 },
+      { name: "telegram_send_already_sent", count: 1 },
+      { name: "telegram_send_already", count: 3 },
+      { name: "telegram_send_failed", count: 4 },
+      { name: "telegram_send_error", count: 2 },
+      { name: "search_completed", count: 8 },
+    ])).toEqual([
+      ["search_completed", "8"],
+      ["telegram_send_already", "4"],
+      ["telegram_send_error", "6"],
+      ["telegram_send_ok", "3"],
+    ]);
   });
 
   it("shows no data for a null server ratio, rather than treating it as zero percent", () => {

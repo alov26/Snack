@@ -24,12 +24,12 @@ export function useTelegramSend(offer: Offer, searchId?: string, addressOfferId?
       ...(searchId ? { search_id: searchId } : {}),
       data_mode: offer.is_demo ? ("demo" as const) : ("real" as const),
     };
-    if (name === "telegram_send_failed") {
+    if (name === "telegram_send_error") {
       void api.trackEvent(name, { ...base, error_code: errorCode });
     } else if (
       name === "telegram_send_clicked" ||
-      name === "telegram_send_sent" ||
-      name === "telegram_send_already_sent"
+      name === "telegram_send_ok" ||
+      name === "telegram_send_already"
     ) {
       void api.trackEvent(name, base);
     }
@@ -54,7 +54,7 @@ export function useTelegramSend(offer: Offer, searchId?: string, addressOfferId?
         message: status === "sent" ? copy.telegram.toastSent : copy.telegram.toastAlreadySent,
       });
       if (!getStatus) {
-        track(status === "sent" ? "telegram_send_sent" : "telegram_send_already_sent", address);
+        track(status === "sent" ? "telegram_send_ok" : "telegram_send_already", address);
       }
     };
 
@@ -106,7 +106,7 @@ export function useTelegramSend(offer: Offer, searchId?: string, addressOfferId?
         action: { label: copy.common.retry, onClick: () => void send(address) },
       });
       if (!getStatus) {
-        track("telegram_send_failed", address, error instanceof ApiError ? error.code : "unknown");
+        track("telegram_send_error", address, error instanceof ApiError ? error.code : "unknown");
       }
     } finally {
       if (!opened) tab?.close();

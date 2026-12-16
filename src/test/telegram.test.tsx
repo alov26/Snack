@@ -89,8 +89,8 @@ describe("TelegramSendButton", () => {
     await waitFor(() => {
       const names = storedEventNames();
       expect(names).toContain("telegram_send_clicked");
-      expect(names).toContain("telegram_send_sent");
-      expect(names).toContain("telegram_send_already_sent");
+      expect(names).toContain("telegram_send_ok");
+      expect(names).toContain("telegram_send_already");
     });
   }, 15_000);
 
@@ -117,7 +117,7 @@ describe("TelegramSendButton", () => {
         await screen.findByText(copy.telegram.sentStatus, {}, { timeout: 4_000 }),
       ).toBeVisible();
       expect(getStatus).toHaveBeenCalledWith("request-1", expect.any(AbortSignal));
-      expect(storedEventNames()).not.toContain("telegram_send_sent");
+      expect(storedEventNames()).not.toContain("telegram_send_ok");
     } finally {
       Reflect.deleteProperty(api, "getTelegramSendStatus");
     }
@@ -135,6 +135,6 @@ describe("TelegramSendButton", () => {
     expect(
       screen.getByRole("button", { name: copy.telegram.routeAria("Тверская ул., 18") }),
     ).toBeEnabled();
-    await waitFor(() => expect(storedEventNames()).toContain("telegram_send_failed"));
+    await waitFor(() => expect(storedEventNames()).toContain("telegram_send_error"));
   }, 15_000);
 });

@@ -58,3 +58,20 @@ export function analyticsFilterRows(filters: DashboardData["filters"]) {
       number(filter.count),
     ]);
 }
+
+/** Keep old Telegram event rows readable under the event names required by DZ №3. */
+export function analyticsEventRows(events: DashboardData["event_counts"]) {
+  const legacyNames: Record<string, string> = {
+    telegram_send_sent: "telegram_send_ok",
+    telegram_send_already_sent: "telegram_send_already",
+    telegram_send_failed: "telegram_send_error",
+  };
+  const counts = new Map<string, number>();
+  for (const event of events) {
+    const name = legacyNames[event.name] ?? event.name;
+    counts.set(name, (counts.get(name) ?? 0) + event.count);
+  }
+  return [...counts.entries()]
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([name, count]) => [name, number(count)]);
+}

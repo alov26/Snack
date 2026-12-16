@@ -129,9 +129,9 @@ export type EventName =
   | "favorite_save_failed"
   | "offer_link_clicked"
   | "telegram_send_clicked"
-  | "telegram_send_sent"
-  | "telegram_send_already_sent"
-  | "telegram_send_failed"
+  | "telegram_send_ok"
+  | "telegram_send_already"
+  | "telegram_send_error"
   | "filter_applied"
   | "filters_cleared";
 
@@ -199,9 +199,9 @@ export type EventParams = {
     data_mode?: CatalogDataMode;
   };
   telegram_send_clicked: TelegramEventBase;
-  telegram_send_sent: TelegramEventBase;
-  telegram_send_already_sent: TelegramEventBase;
-  telegram_send_failed: TelegramEventBase & { error_code: string };
+  telegram_send_ok: TelegramEventBase;
+  telegram_send_already: TelegramEventBase;
+  telegram_send_error: TelegramEventBase & { error_code: string };
 };
 
 /** Общие поля событий отправки в Telegram. has_address — выбран ли адрес для маршрута. */

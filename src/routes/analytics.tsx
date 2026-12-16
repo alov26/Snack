@@ -11,7 +11,12 @@ import {
   type AnalyticsPeriod as Period,
   type AnalyticsDataMode as DataMode,
 } from "@/lib/api";
-import { analyticsCards, analyticsDiagnostics, analyticsFilterRows } from "@/lib/analytics";
+import {
+  analyticsCards,
+  analyticsDiagnostics,
+  analyticsEventRows,
+  analyticsFilterRows,
+} from "@/lib/analytics";
 import { copy } from "@/lib/copy";
 import { formatAnalyticsPercent as percent, formatNumber as number } from "@/lib/format";
 import { iconProps } from "@/lib/icons";
@@ -324,7 +329,7 @@ function AnalyticsPage() {
               {dashboard.event_counts.length ? (
                 <DataTable
                   headers={copy.analytics.eventHeaders}
-                  rows={dashboard.event_counts.map((item) => [item.name, number(item.count)])}
+                  rows={analyticsEventRows(dashboard.event_counts)}
                 />
               ) : (
                 <p className="mt-3 text-sm text-muted-foreground">{copy.analytics.noDataYet}</p>

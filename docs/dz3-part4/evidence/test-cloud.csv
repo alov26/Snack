@@ -1,0 +1,7 @@
+source,label,total
+events,telegram_send_already_sent,1
+events,telegram_send_clicked,1
+events,telegram_send_sent,3
+journal,already_sent,1
+journal,pending,4
+journal,sent,3
